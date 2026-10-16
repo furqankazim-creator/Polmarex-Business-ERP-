@@ -22,7 +22,17 @@ import {
 import { useApp } from '../context/AppContext';
 
 export default function Leads() {
-  const { company, companyLabel, periodLabel, entities, addLead, updateLeadStatus, exportCSV } = useApp();
+  const {
+    company,
+    companyLabel,
+    periodLabel,
+    entities,
+    addLead,
+    updateLeadStatus,
+    simulateStorefrontWebhook,
+    createTask,
+    exportCSV
+  } = useApp();
 
   const [viewMode, setViewMode] = useState('table'); // 'table' | 'pipeline'
   const [searchTerm, setSearchTerm] = useState('');
@@ -225,9 +235,22 @@ export default function Leads() {
             www.nutrogusto.com (Brand Direct)
           </a>
         </div>
-        <span className="text-[11px] text-muted-foreground">
-          AI Lead Generation Agent active across all 3 websites
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] text-muted-foreground hidden xl:inline">
+            AI Lead Generation Agent active across all 3 websites
+          </span>
+          <button
+            onClick={() => {
+              const stores = ['www.premierpolmarex.ca', 'www.maplemart.com', 'www.nutrogusto.com'];
+              const picked = stores[Math.floor(Math.random() * stores.length)];
+              simulateStorefrontWebhook(picked);
+            }}
+            className="btn-table text-[11px] font-semibold"
+          >
+            <Sparkles className="h-3 w-3 text-[#e1241a] mr-1" />
+            <span>Simulate Live Website Webhook</span>
+          </button>
+        </div>
       </div>
 
       {/* Row of 4 KPI Summary Cards matching Screenshot */}
@@ -605,8 +628,8 @@ export default function Leads() {
               </div>
             )}
 
-            {/* Stage Selector */}
-            <div className="pt-2 border-t border-[#e2e8f0] flex items-center justify-between">
+            {/* Stage Selector & AI Follow-up Trigger */}
+            <div className="pt-2 border-t border-[#e2e8f0] flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-[13px] text-slate-700 font-medium">Stage:</span>
                 <select
@@ -627,12 +650,35 @@ export default function Leads() {
                 </select>
               </div>
 
-              <button
-                onClick={() => setSelectedLead(null)}
-                className="btn-secondary h-9 px-4 text-[13px] font-semibold"
-              >
-                Close
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    createTask({
+                      title: `Approval needed: Hot lead: ${selectedLead.company_name} (score ${selectedLead.score || 75})`,
+                      description: `Call within 24 hours and send wholesale tier catalog & sample kit to ${selectedLead.contact_name || selectedLead.company_name}.`,
+                      priority: 'High',
+                      owner_role: `Owner: ${selectedLead.assigned_rep || 'Sales Manager'}`,
+                      due_date: 'Due Oct 18, 2026',
+                      agent_key: 'lead_generation',
+                      agent_label: 'Lead Generation',
+                      badge_type: 'Approval',
+                      entity_type: 'Lead',
+                      entity_id: selectedLead.id
+                    });
+                    setSelectedLead(null);
+                  }}
+                  className="btn-primary h-9 px-3.5 text-[12.5px] font-semibold"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Queue AI Follow-up</span>
+                </button>
+                <button
+                  onClick={() => setSelectedLead(null)}
+                  className="btn-secondary h-9 px-4 text-[13px] font-semibold"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         </div>

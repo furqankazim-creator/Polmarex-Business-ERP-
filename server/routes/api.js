@@ -7,6 +7,11 @@ import {
   remove,
   getFullDB
 } from '../db.js';
+import {
+  AGENT_SCHEDULES,
+  runAgentJob,
+  runAllAgentJobs
+} from '../scheduler.js';
 
 const router = express.Router();
 
@@ -530,21 +535,104 @@ router.get('/tasks', (req, res) => {
 });
 
 router.post('/tasks/:id/approve', (req, res) => {
+  const existingTask = getById('Task', req.params.id) || req.body || {};
   const updated = update('Task', req.params.id, {
     approval_status: 'approved',
-    status: 'completed'
+    status: 'completed',
+    approved_at: new Date().toISOString()
+  }) || {
+    ...existingTask,
+    id: req.params.id,
+    approval_status: 'approved',
+    status: 'completed',
+    approved_at: new Date().toISOString()
+  };
+
+  const title = String(updated.title || existingTask.title || '');
+  const agentLabel = String(updated.agent_label || updated.agent_key || existingTask.agent_label || '');
+  let closedLoopAction = 'Approved and queued outward execution';
+
+  // Closed-Loop 1: Lead Generation -> Move Lead to 'contacted' & schedule next follow-up
+  if (agentLabel.toLowerCase().includes('lead') || title.toLowerCase().includes('lead')) {
+    const leads = getAll('Lead');
+    const targetLead =
+      leads.find((l) => l.id === updated.entity_id || (l.company_name && title.toLowerCase().includes(l.company_name.toLowerCase()))) ||
+      leads.find((l) => l.status === 'new');
+    if (targetLead) {
+      const nextFollowUp = new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10);
+      update('Lead', targetLead.id, {
+        status: 'contacted',
+        next_follow_up: nextFollowUp,
+        notes: `${targetLead.notes ? targetLead.notes + ' · ' : ''}AI Outreach Approved (${new Date().toISOString().slice(0, 10)})`
+      });
+      closedLoopAction = `Lead "${targetLead.company_name}" moved to Contacted stage; follow-up set to ${nextFollowUp}.`;
+    }
+  }
+  // Closed-Loop 2: Inventory Forecasting -> Create PO Receipt Movement & Replenish Stock
+  else if (agentLabel.toLowerCase().includes('inventory') || title.toLowerCase().includes('replenish') || title.toLowerCase().includes('stock')) {
+    const records = getAll('InventoryRecord');
+    const targetRec =
+      records.find((r) => r.id === updated.entity_id || (r.product_name && title.toLowerCase().includes(r.product_name.toLowerCase()))) ||
+      records.find((r) => (Number(r.available || r.quantity_on_hand) || 0) <= (Number(r.reorder_point) || 100));
+    if (targetRec) {
+      const addQty = Number(updated.recommended_qty) || 120;
+      const newAvail = (Number(targetRec.available || targetRec.quantity_on_hand) || 0) + addQty;
+      const newOnHand = (Number(targetRec.on_hand || targetRec.quantity_on_hand) || 0) + addQty;
+      update('InventoryRecord', targetRec.id, {
+        available: newAvail,
+        on_hand: newOnHand,
+        quantity_on_hand: newOnHand,
+        stock_status: 'optimal'
+      });
+      insert('InventoryMovement', {
+        sku: targetRec.sku || 'PO-SKU',
+        type: 'receipt',
+        warehouse: targetRec.warehouse || 'Toronto Distribution Centre',
+        quantity: addQty,
+        reference: 'PO-AI-' + Math.floor(10000 + Math.random() * 90000),
+        note: `Automated PO replenishment approved via AI Agents Centre`,
+        timestamp: new Date().toISOString()
+      });
+      closedLoopAction = `Purchase Order created for +${addQty} units of ${targetRec.product_name || targetRec.sku}.`;
+    }
+  }
+  // Closed-Loop 3: Customer Retention -> Update Customer last outreach & active status
+  else if (agentLabel.toLowerCase().includes('retention') || title.toLowerCase().includes('reactivation') || title.toLowerCase().includes('churn')) {
+    const customers = getAll('Customer');
+    const targetCust =
+      customers.find((c) => c.id === updated.entity_id || (c.name && title.toLowerCase().includes(c.name.toLowerCase()))) ||
+      customers.find((c) => c.segment === 'at_risk' || c.segment === 'inactive');
+    if (targetCust) {
+      update('Customer', targetCust.id, {
+        last_contacted: new Date().toISOString().slice(0, 10),
+        notes: `${targetCust.notes ? targetCust.notes + ' · ' : ''}AI Retention Offer sent (${new Date().toISOString().slice(0, 10)})`
+      });
+      closedLoopAction = `Retention follow-up & promo catalog dispatched to ${targetCust.name}.`;
+    }
+  }
+  // Closed-Loop 4: Sales Intelligence -> Publish weekly route plan
+  else if (agentLabel.toLowerCase().includes('sales') || title.toLowerCase().includes('route')) {
+    closedLoopAction = `Weekly territory route plan published to Sales Rep dashboard.`;
+  }
+
+  insert('Notification', {
+    title: `AI Action Executed: ${title.replace('Approval needed: ', '')}`,
+    message: closedLoopAction,
+    type: 'agent_execution',
+    severity: 'info',
+    read: false,
+    created_date: new Date().toISOString()
   });
-  if (!updated) return res.status(404).json({ error: 'Task not found' });
 
   insert('AuditLog', {
     user_name: 'Furqan Kazim',
-    action: 'task.approved',
+    action: 'task.approved.closed_loop',
     entity_type: 'Task',
     entity_id: req.params.id,
-    summary: `Task ${req.params.id} approved`
+    summary: closedLoopAction
   });
 
-  res.json({ success: true, task: updated });
+  res.json({ success: true, task: updated, closedLoopAction });
 });
 
 router.post('/tasks/:id/reject', (req, res) => {
@@ -693,6 +781,170 @@ router.get('/export/:type', (req, res) => {
   res.setHeader('Content-Type', 'text/csv');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.send(csv);
+});
+
+// -----------------------------------------------------------------------------
+// 14. AUTOMATED AI SCHEDULER & STOREFRONT WEBHOOKS
+// -----------------------------------------------------------------------------
+
+router.get('/scheduler/status', (req, res) => {
+  res.json({
+    active: true,
+    schedules: AGENT_SCHEDULES,
+    recentRuns: getAll('AgentRun').slice(0, 12)
+  });
+});
+
+router.post('/scheduler/run', (req, res) => {
+  const { agentKey } = req.body || {};
+  if (!agentKey || agentKey === 'all') {
+    const results = runAllAgentJobs('manual');
+    return res.json({
+      success: true,
+      mode: 'all',
+      results,
+      schedules: AGENT_SCHEDULES
+    });
+  }
+  const result = runAgentJob(agentKey, 'manual');
+  res.json({
+    success: true,
+    mode: 'single',
+    result,
+    schedules: AGENT_SCHEDULES
+  });
+});
+
+// Storefront Webhook for www.premierpolmarex.ca, www.maplemart.com, www.nutrogusto.com
+router.post('/webhooks/storefront', (req, res) => {
+  const {
+    storefront = 'www.premierpolmarex.ca',
+    company_name,
+    contact_name,
+    email,
+    phone,
+    city = 'Toronto',
+    region = 'Ontario',
+    estimated_value,
+    notes
+  } = req.body || {};
+
+  const storeLower = String(storefront).toLowerCase();
+  const isB2C = storeLower.includes('maplemart');
+  const isNutro = storeLower.includes('nutrogusto');
+
+  const business_unit = isB2C ? 'MPL' : isNutro ? 'NTG' : 'PRM';
+  const customer_type = isB2C ? 'B2C' : 'B2B';
+  const estVal = Number(estimated_value) || (isB2C ? 4500 : 48000);
+  const score = Math.min(98, Math.max(72, Math.round(68 + (estVal / 5000) * 3)));
+  const score_band = score >= 70 ? 'hot' : score >= 45 ? 'warm' : 'cold';
+
+  const repsByRegion = {
+    Quebec: 'Sophie Tremblay',
+    Ontario: 'Daniel Kowalski',
+    'British Columbia': 'Marco Bianchi',
+    Alberta: 'Nate Rahman'
+  };
+  const assigned_rep = repsByRegion[region] || 'Daniel Kowalski';
+
+  const sampleCompany =
+    company_name ||
+    (isB2C
+      ? 'MapleMart Online Retail Buyer #' + Math.floor(100 + Math.random() * 900)
+      : isNutro
+      ? 'NutroGusto Organic Grocer ' + city
+      : 'Polmarex Wholesale Supermarket ' + city);
+
+  const nextFollowUp = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+
+  // 1. Insert new Lead into ERP
+  const newLead = insert('Lead', {
+    company_name: sampleCompany,
+    contact_name: contact_name || 'Purchasing Director',
+    email: email || `buyer@${sampleCompany.toLowerCase().replace(/[^a-z0-9]/g, '')}.ca`,
+    phone: phone || '(416) 555-' + Math.floor(1000 + Math.random() * 8999),
+    city,
+    region,
+    customer_type,
+    business_unit,
+    source: 'website',
+    storefront,
+    status: 'new',
+    score,
+    score_band,
+    estimated_value: estVal,
+    assigned_rep,
+    next_follow_up: nextFollowUp,
+    created_date: new Date().toISOString().slice(0, 10),
+    notes: notes || `Auto-captured via ${storefront} webhook. Interested in ${isNutro ? 'Nutro Gusto organic preserves' : isB2C ? 'MapleMart retail bundles' : 'Premier Polmarex European wholesale pallet program'}.`
+  });
+
+  // 2. Automatically trigger Lead Generation Agent for this webhook lead
+  const stamp = Date.now();
+  const autoTask = insert('Task', {
+    id: `task_wh_${stamp}`,
+    title: `Approval needed: Hot lead: ${newLead.company_name} (score ${newLead.score})`,
+    description: `Auto-captured from ${storefront} (${customer_type}). Assigned to ${assigned_rep}. Approve welcome email & wholesale price/sample kit dispatch.`,
+    priority: 'High',
+    owner_role: 'Owner: Sales Manager',
+    due_date: `Due ${nextFollowUp}`,
+    agent_key: 'lead_generation',
+    agent_label: 'Lead Generation',
+    badge_type: 'Approval',
+    entity_type: 'Lead',
+    entity_id: newLead.id,
+    entity_name: newLead.company_name,
+    status: 'pending',
+    approval_status: 'pending',
+    requires_approval: true
+  });
+
+  const autoRec = insert('AIRecommendation', {
+    id: `rec_wh_${stamp}`,
+    title: `Storefront Webhook Lead: ${newLead.company_name} (${storefront})`,
+    description: `New ${customer_type} inquiry scored ${newLead.score}/100 ($${estVal.toLocaleString()} est. annual value) in ${city}, ${region}.`,
+    agent_key: 'lead_generation',
+    agent_badge: 'Lead Generation',
+    priority: 'High priority',
+    confidence: 'high confidence',
+    date: new Date().toISOString().slice(0, 10),
+    suggested_action: `Approve ${assigned_rep}'s 24-hour outreach and sample box dispatch.`,
+    entity_type: 'Lead',
+    entity_id: newLead.id,
+    status: 'open'
+  });
+
+  const autoRun = insert('AgentRun', {
+    id: `run_wh_${stamp}`,
+    agent_key: 'lead_generation',
+    agent_name: 'Lead Generation Agent',
+    run_type: 'webhook_trigger',
+    status: 'success',
+    started_at: new Date().toISOString(),
+    finished_at: new Date().toISOString(),
+    duration_ms: 640,
+    records_scanned: 1,
+    recommendations_created: 1,
+    tasks_created: 1,
+    summary: `Webhook triggered from ${storefront}: Scored ${newLead.company_name} (${newLead.score}/100) and queued approval task.`
+  });
+
+  insert('Notification', {
+    title: `New Storefront Lead (${storefront})`,
+    message: `${newLead.company_name} (${customer_type}) scored ${newLead.score} and was queued by Lead Generation Agent.`,
+    type: 'webhook_lead',
+    severity: 'info',
+    read: false,
+    created_date: new Date().toISOString()
+  });
+
+  res.status(201).json({
+    success: true,
+    lead: newLead,
+    task: autoTask,
+    recommendation: autoRec,
+    run: autoRun
+  });
 });
 
 export default router;

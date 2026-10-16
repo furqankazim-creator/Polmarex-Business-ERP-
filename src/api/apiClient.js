@@ -86,8 +86,16 @@ export const api = {
 
   // Tasks & Approvals
   getTasks: () => request('/tasks'),
-  approveTask: (id) => request(`/tasks/${id}/approve`, { method: 'POST' }),
+  approveTask: (id, taskData = {}) =>
+    request(`/tasks/${id}/approve`, { method: 'POST', body: JSON.stringify(taskData) }),
   rejectTask: (id) => request(`/tasks/${id}/reject`, { method: 'POST' }),
+
+  // Automated AI Scheduler & Storefront Webhooks
+  getSchedulerStatus: () => request('/scheduler/status'),
+  runScheduledAgent: (agentKey = 'all') =>
+    request('/scheduler/run', { method: 'POST', body: JSON.stringify({ agentKey }) }),
+  triggerStorefrontWebhook: (data = {}) =>
+    request('/webhooks/storefront', { method: 'POST', body: JSON.stringify(data) }),
 
   // Notifications
   getNotifications: () => request('/notifications'),

@@ -28,6 +28,7 @@ export default function AIAgents() {
     acceptRecommendation,
     dismissRecommendation,
     runAllAgents,
+    simulateStorefrontWebhook,
     showToast
   } = useApp();
 
@@ -318,7 +319,7 @@ export default function AIAgents() {
     },
   ];
 
-  const [activeTasks, setActiveTasks] = useState(initialScreenshotTasks);
+  const [localTasks, setActiveTasks] = useState(initialScreenshotTasks);
   const [activeRecommendations, setActiveRecommendations] = useState(initialScreenshotRecommendations);
   const [isRunningAll, setIsRunningAll] = useState(false);
   const [agentMeta, setAgentMeta] = useState({
@@ -328,6 +329,38 @@ export default function AIAgents() {
     sales_intelligence: { lastRun: 'Oct 12, 2026', nextRun: 'Oct 19, 2026', extraRecs: 1 }
   });
   const [localRuns, setLocalRuns] = useState([]);
+
+  // Merge any newly queued tasks from Customers/CRM or Leads into activeTasks
+  const externalQueuedTasks = (entities.Task || [])
+    .filter(
+      (t) =>
+        (String(t.id).startsWith('tsk_') || String(t.id).startsWith('task_wh_')) &&
+        t.approval_status === 'pending' &&
+        !localTasks.some((lt) => lt.id === t.id)
+    )
+    .map((t) => ({
+      id: t.id,
+      title: t.title || 'Approval needed: Follow-up outreach',
+      description: t.description || 'Queued from CRM / Lead Management for human approval.',
+      priority: t.priority === 'high' || t.priority === 'High' ? 'High' : 'Medium',
+      owner_role: t.owner_role?.startsWith('Owner:') ? t.owner_role : `Owner: ${t.owner_role || 'Sales Manager'}`,
+      due_date: t.due_date?.startsWith('Due') ? t.due_date : `Due ${t.due_date || 'Oct 18, 2026'}`,
+      agent_label:
+        t.agent_label ||
+        (t.agent_key === 'customer_retention'
+          ? 'Customer Retention'
+          : t.agent_key === 'inventory_forecasting'
+          ? 'Inventory Forecasting'
+          : t.agent_key === 'sales_intelligence'
+          ? 'Sales Intelligence'
+          : 'Lead Generation'),
+      badge_type: 'Approval',
+      entity_type: t.entity_type,
+      entity_id: t.entity_id,
+      status: 'pending'
+    }));
+
+  const activeTasks = [...externalQueuedTasks, ...localTasks];
 
   // Compute live counts per agent from activeTasks and activeRecommendations
   const getAgentCounts = (agentLabel, agentKey) => {
@@ -593,10 +626,12 @@ export default function AIAgents() {
   const handleApprove = (taskId) => {
     const task = activeTasks.find((t) => t.id === taskId);
     setActiveTasks((prev) => prev.filter((t) => t.id !== taskId));
-    approveTask(taskId);
+    approveTask(taskId, task);
     showToast({
-      title: 'Action Approved & Queued',
-      description: task ? `Approved: ${task.title}` : 'The recommendation has been authorized and queued for execution.'
+      title: 'Closed-Loop Action Approved & Executed',
+      description: task
+        ? `Executed ERP action for: ${task.title.replace('Approval needed: ', '')}`
+        : 'The recommendation has been authorized and executed in ERP.'
     });
   };
 
@@ -645,6 +680,22 @@ export default function AIAgents() {
     }, 1000);
   };
 
+  const handleTriggerStorefrontWebhook = async (storefront) => {
+    const res = await simulateStorefrontWebhook(storefront);
+    if (res) {
+      if (res.task) setActiveTasks((prev) => [res.task, ...prev]);
+      if (res.recommendation) setActiveRecommendations((prev) => [res.recommendation, ...prev]);
+      if (res.run) setLocalRuns((prev) => [res.run, ...prev]);
+      setAgentMeta((prev) => ({
+        ...prev,
+        lead_generation: {
+          ...prev.lead_generation,
+          lastRun: 'Just now (Webhook)'
+        }
+      }));
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header section */}
@@ -679,6 +730,37 @@ export default function AIAgents() {
         <p className="text-[13px] text-slate-700 leading-relaxed">
           Runs use only stored records plus approved sources. Email sending, purchase orders and external systems stay disabled until a human approves and the relevant integration is connected — nothing is transmitted by the agents themselves.
         </p>
+      </div>
+
+      {/* Automated Scheduler & Storefront Webhook Trigger Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e2e8f0] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+        <div className="flex items-center gap-2 text-xs">
+          <span className="inline-flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+          <span className="font-bold text-foreground">Automated Scheduler & Storefront Webhooks:</span>
+          <span className="text-muted-foreground hidden md:inline">
+            Simulate a live customer inquiry from any connected storefront to watch the Lead Generation Agent auto-score & queue it:
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => handleTriggerStorefrontWebhook('www.premierpolmarex.ca')}
+            className="btn-table text-[11px] font-semibold"
+          >
+            + Webhook: premierpolmarex.ca (B2B)
+          </button>
+          <button
+            onClick={() => handleTriggerStorefrontWebhook('www.maplemart.com')}
+            className="btn-table text-[11px] font-semibold"
+          >
+            + Webhook: maplemart.com (B2C)
+          </button>
+          <button
+            onClick={() => handleTriggerStorefrontWebhook('www.nutrogusto.com')}
+            className="btn-table text-[11px] font-semibold"
+          >
+            + Webhook: nutrogusto.com (Brand)
+          </button>
+        </div>
       </div>
 
       {/* 4 Agent Cards Grid */}

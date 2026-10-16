@@ -11,3 +11,4 @@ Premier Polmarex Inc. Enterprise Resource Planning (ERP) & AI Operations Platfor
 - **Orders & Receivables**: Full wholesale order management and AR aging (`Current`, `1–30d`, `31–60d`, `61–90d`, `90d+`).
 - **AI Agents Centre**: 4 specialized AI agents (`Customer Retention`, `Inventory Forecasting`, `Lead Generation`, `Sales Intelligence`) with Human-in-the-Loop approval queue.
 - **Light & Dark Theme**: Full support for Light Mode and Obsidian-Slate Dark Mode.
+

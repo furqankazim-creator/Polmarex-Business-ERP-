@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { initDB } from './db.js';
 import apiRouter from './routes/api.js';
+import { startAutomatedScheduler } from './scheduler.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,8 +12,9 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Initialize persistent database
+// Initialize persistent database & automated AI scheduler
 initDB();
+startAutomatedScheduler();
 
 // Middleware
 app.use(cors({
