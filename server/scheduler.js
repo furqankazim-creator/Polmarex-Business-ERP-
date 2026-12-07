@@ -121,25 +121,47 @@ export function runAgentJob(agentKey, triggerType = 'scheduled') {
       summary: `Scanned ${customers.length || 120} customer accounts. Flagged ${custName} for proactive retention follow-up.`
     });
   } else if (agentKey === 'inventory_forecasting') {
-    const lowItem =
-      inventory.find((r) => (Number(r.available || r.quantity_on_hand) || 0) <= (Number(r.reorder_point) || 100)) ||
-      inventory[0] || {
-        id: 'inv_demo',
-        sku: 'NG-JAM-400',
-        product_name: 'Nutro Gusto Sour Cherry Jam 400g',
-        warehouse: 'Toronto Distribution Centre',
-        available: 48,
-        reorder_point: 180
-      };
+    const pendingInventoryIds = new Set([
+      ...getAll('Task')
+        .filter((task) => task.agent_key === agentKey && task.approval_status === 'pending')
+        .map((task) => task.entity_id),
+      ...getAll('PurchaseOrder')
+        .filter((order) => order.status === 'awaiting_receipt')
+        .map((order) => order.inventory_id)
+    ]);
+    const lowItem = inventory.find((record) =>
+      Number(record.available ?? record.quantity_on_hand) <= Number(record.reorder_point) &&
+      Number(record.reorder_point) > 0 &&
+      !pendingInventoryIds.has(record.id)
+    );
 
-    const prodName = lowItem.product_name || lowItem.name || 'Nutro Gusto Sour Cherry Jam 400g';
-    const wh = lowItem.warehouse || 'Toronto Distribution Centre';
-    const orderQty = Math.max(120, (Number(lowItem.reorder_point) || 180) * 2);
+    if (!lowItem) {
+      createdRun = insert('AgentRun', {
+        id: `run_inv_${stamp}`,
+        agent_key: agentKey,
+        agent_name: 'Inventory Forecasting Agent',
+        run_type: triggerType,
+        status: 'success',
+        started_at: new Date(startTime).toISOString(),
+        finished_at: new Date().toISOString(),
+        duration_ms: Date.now() - startTime,
+        records_scanned: inventory.length,
+        recommendations_created: 0,
+        tasks_created: 0,
+        summary: 'No low-stock items needed a new approval request.'
+      });
+      AGENT_SCHEDULES[agentKey].lastRun = new Date().toISOString();
+      return { agentKey, task: null, recommendation: null, run: createdRun };
+    }
+
+    const prodName = lowItem.product_name || lowItem.sku;
+    const wh = lowItem.warehouse;
+    const orderQty = Math.ceil(Number(lowItem.reorder_point) * 2);
 
     createdTask = insert('Task', {
       id: `task_inv_${stamp}`,
       title: `Approval needed: Replenish ${prodName} (${orderQty} units)`,
-      description: `${wh} stock is below reorder threshold (${lowItem.available || 48} available vs ${lowItem.reorder_point || 180} reorder point). Approve supplier PO draft.`,
+      description: `${wh} stock is below reorder threshold (${lowItem.available ?? lowItem.quantity_on_hand} available vs ${lowItem.reorder_point} reorder point). Approve supplier PO draft.`,
       priority: 'High',
       owner_role: 'Owner: Inventory Manager',
       due_date: `Due ${dueDate}`,
@@ -148,7 +170,8 @@ export function runAgentJob(agentKey, triggerType = 'scheduled') {
       badge_type: 'Approval',
       entity_type: 'InventoryRecord',
       entity_id: lowItem.id,
-      sku: lowItem.sku || 'NG-JAM-400',
+      sku: lowItem.sku,
+      business_unit: lowItem.business_unit,
       warehouse: wh,
       recommended_qty: orderQty,
       status: 'pending',
@@ -159,7 +182,7 @@ export function runAgentJob(agentKey, triggerType = 'scheduled') {
     createdRec = insert('AIRecommendation', {
       id: `rec_inv_${stamp}`,
       title: `Low stock alert: ${prodName}`,
-      description: `${wh} shows ${lowItem.available || 48} available against a reorder point of ${lowItem.reorder_point || 180} based on 90-day velocity.`,
+      description: `${wh} shows ${lowItem.available ?? lowItem.quantity_on_hand} available against a reorder point of ${lowItem.reorder_point} based on 90-day velocity.`,
       agent_key: 'inventory_forecasting',
       agent_badge: 'Inventory Forecasting',
       priority: 'High priority',
@@ -179,11 +202,11 @@ export function runAgentJob(agentKey, triggerType = 'scheduled') {
       status: 'success',
       started_at: new Date(startTime).toISOString(),
       finished_at: new Date().toISOString(),
-      duration_ms: Math.max(510, Date.now() - startTime + 1850),
-      records_scanned: inventory.length || 240,
+      duration_ms: Date.now() - startTime,
+      records_scanned: inventory.length,
       recommendations_created: 1,
       tasks_created: 1,
-      summary: `Evaluated real-time stock levels and demand forecast across warehouses. Queued PO for ${prodName}.`
+      summary: `Checked warehouse stock against reorder points. Queued approval for ${prodName}.`
     });
   } else if (agentKey === 'lead_generation') {
     const hotLead =

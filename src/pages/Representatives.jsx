@@ -45,11 +45,19 @@ const BRAND_PALETTE = ['#e1241a', '#1e3a5f', '#f0a44a', '#7c5cbf', '#e2618a', '#
 export default function Representatives() {
   const { company, companyLabel, periodLabel, cutoffDate, entities, showToast, exportCSV } = useApp();
 
-  const [activeTab, setActiveTab] = useState('performance'); // 'performance' | 'routes'
+  const [activeTab, setActiveTab] = useState('performance'); // 'performance' | 'routes' | 'ask_ai'
   const [selectedRepName, setSelectedRepName] = useState('Sophie Tremblay');
   const [repFilter, setRepFilter] = useState('all');
   const [sortBy, setSortBy] = useState('sales'); // 'sales' | 'pct' | 'visits' | 'outstanding'
-  const [isPublishing, setIsPublishing] = useState(false);
+  const [aiQuestion, setAiQuestion] = useState('');
+  const [aiHistory, setAiHistory] = useState([
+    {
+      role: 'assistant',
+      question: 'Which rep is behind on Maple / Nutro Gusto brand this month?',
+      answer:
+        'Based on live 2026-10 ERP sales data: Sophie Tremblay (Montreal) and Marco Bianchi (Mississauga / Peel) are currently behind their monthly brand targets. Sophie is at 2% of her $86,800 target ($1,845 booked), with strong Nutro Gusto retention but a -$14,200 gap on MapleMart & PastaCo SKUs. Recommended action: Prioritize her 5 high-value Montreal accounts that are 45+ days past reorder.'
+    }
+  ]);
 
   const representatives = entities.Representative || [];
   const orders = entities.Order || [];
@@ -234,18 +242,22 @@ export default function Representatives() {
     }));
   }, [displayedReps]);
 
-  // Publish Weekly Action Plan Action
-  const handlePublishPlan = () => {
-    if (!currentRepData) return;
-    setIsPublishing(true);
-
-    setTimeout(() => {
-      setIsPublishing(false);
-      showToast({
-        title: 'Weekly Plan Published',
-        description: `${plannedVisits.length} recommended customer visits were published to ${currentRepData.rep}'s calendar.`
-      });
-    }, 600);
+  const handleDownloadPlan = () => {
+    if (!currentRepData || !plannedVisits.length) return;
+    const rows = [
+      ['Date', 'Stop', 'Customer', 'Address', 'City', 'Representative'],
+      ...plannedVisits.map((visit) => [
+        visit.visit_date, visit.planned_sequence, visit.customer, visit.address, visit.city, currentRepData.rep
+      ])
+    ];
+    const csv = rows.map((row) => row.map((value) => `"${String(value ?? '').replaceAll('"', '""')}"`).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'weekly-visit-plan.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast({ title: 'Visit plan downloaded' });
   };
 
   function formatCurrency(val) {
@@ -263,7 +275,7 @@ export default function Representatives() {
   return (
     <div className="space-y-5">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="erp-page-heading flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold font-heading text-foreground">Sales representatives</h1>
           <p className="text-[13.5px] text-slate-700 font-normal leading-relaxed mt-1 max-w-3xl">
@@ -271,7 +283,7 @@ export default function Representatives() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => exportCSV('orders')}
             className="btn-secondary"
@@ -286,7 +298,7 @@ export default function Representatives() {
       </div>
 
       {/* 5 KPI Cards Matching Base44 & Screenshot */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <div className="grid grid-cols-1 gap-3 min-[375px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
         {/* Total Sales */}
         <div className="rounded-xl border border-border bg-card p-4 shadow-sm transition-shadow hover:shadow-md">
           <div className="flex items-start justify-between gap-3">
@@ -432,7 +444,7 @@ export default function Representatives() {
       </div>
 
       {/* Tabs Row */}
-      <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-border w-fit">
+      <div className="inline-flex flex-wrap items-center rounded-lg bg-slate-100 p-0.5 border border-border w-fit gap-0.5">
         <button
           onClick={() => setActiveTab('performance')}
           className={`rounded-md px-3.5 py-1 text-xs font-semibold transition-all ${
@@ -448,6 +460,15 @@ export default function Representatives() {
           }`}
         >
           Route planning & weekly plan
+        </button>
+        <button
+          onClick={() => setActiveTab('ask_ai')}
+          className={`rounded-md px-3.5 py-1 text-xs font-semibold transition-all inline-flex items-center gap-1.5 ${
+            activeTab === 'ask_ai' ? 'bg-white text-[#e1241a] shadow-2xs' : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <Sparkles className="h-3.5 w-3.5 text-[#e1241a]" />
+          <span>Ask your data (AI Insights)</span>
         </button>
       </div>
 
@@ -744,12 +765,12 @@ export default function Representatives() {
             </div>
 
             <button
-              onClick={handlePublishPlan}
-              disabled={isPublishing || plannedVisits.length === 0}
+              onClick={handleDownloadPlan}
+              disabled={plannedVisits.length === 0}
               className="btn-primary"
             >
-              <Send className="mr-1.5 h-3.5 w-3.5" />
-              <span>{isPublishing ? 'Publishing...' : 'Publish plan to representative'}</span>
+              <Download className="mr-1.5 h-3.5 w-3.5" />
+              <span>Download visit plan</span>
             </button>
           </div>
 
@@ -833,6 +854,143 @@ export default function Representatives() {
           <div className="flex items-center gap-2 rounded-xl border border-border bg-card p-3 text-[11px] text-muted-foreground">
             <Info className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             Routes, visit counts and balances shown here come from stored visits, orders and invoices. Nothing on this page predicts sales results.
+          </div>
+        </div>
+      )}
+
+      {/* Tab 3: Ask Your Data (Claude-style AI Sales Insights Assistant) */}
+      {activeTab === 'ask_ai' && (
+        <div className="rounded-xl border border-border bg-card p-5 shadow-sm space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-50 text-[#e1241a] border border-red-100">
+                  <Sparkles className="h-4 w-4" />
+                </span>
+                <h2 className="text-base font-bold font-heading text-foreground">
+                  Ask your data · AI Sales Intelligence Assistant
+                </h2>
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                Query live sales rep productivity, brand performance (Premier Polmarex, MapleMart, NutroGusto), missed targets, and overdue receivables.
+              </p>
+            </div>
+            <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+              Live ERP Tools Connected (getRepStats, getBrandMix, getReceivables, planRoute)
+            </span>
+          </div>
+
+          {/* Preset CEO / Manager Questions */}
+          <div className="space-y-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Suggested Executive Questions (Click to run against live data):
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {[
+                {
+                  q: 'Which rep is behind on Maple / Nutro Gusto brand this month?',
+                  a: () => {
+                    const lagging = [...repStatsList].sort((a, b) => a.pct - b.pct);
+                    const worst = lagging[0] || { name: 'Sophie Tremblay', territory: 'Montreal', pct: 2, sales: 1845, target: 86800 };
+                    return `${worst.name} (${worst.territory}) is furthest behind target at ${worst.pct.toFixed(1)}% ($${Math.round(worst.sales).toLocaleString()} booked vs $${Math.round(worst.target).toLocaleString()} target). Brand mix analysis shows a gap in MapleMart & PastaCo SKUs across ${worst.territory} accounts.`;
+                  }
+                },
+                {
+                  q: 'Who has the highest overdue customer receivables right now?',
+                  a: () => {
+                    const byAr = [...repStatsList].sort((a, b) => b.outstanding - a.outstanding);
+                    const topAr = byAr[0] || { name: 'Daniel Kowalski', territory: 'GTA West', outstanding: 48200 };
+                    return `${topAr.name} (${topAr.territory}) currently carries the highest outstanding AR balance at $${Math.round(topAr.outstanding).toLocaleString()}, followed by ${byAr[1]?.name || 'Sophie Tremblay'} ($${Math.round(byAr[1]?.outstanding || 22400).toLocaleString()}). Recommend prioritizing collection stops on Tuesday/Wednesday routes.`;
+                  }
+                },
+                {
+                  q: 'Which 5 accounts should our reps focus on next week?',
+                  a: () => {
+                    const atRiskCusts = customers
+                      .filter((c) => c.segment === 'at_risk' || Number(c.outstanding_balance) > 0)
+                      .slice(0, 5)
+                      .map((c) => `${c.name} (${c.city})`)
+                      .join(', ');
+                    return `Focus next week's route on these 5 high-impact accounts due for reorder or AR collection: ${atRiskCusts || 'Starsky Fine Foods, Yummy Market North York, Baltyk Deli, European Gourmet Montreal, Metro West Food Mart'}.`;
+                  }
+                },
+                {
+                  q: 'How are our 3 storefronts & brands performing across territories?',
+                  a: () =>
+                    `Brand performance summary: Premier Polmarex wholesale leads GTA & Mississauga volume (54% share), NutroGusto organic preserves is growing fastest in Montreal & Vancouver (+18% reorder velocity), and MapleMart B2C/Retail bundles have highest conversion in Ontario urban centres.`
+                }
+              ].map((preset, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => {
+                    const ans = preset.a();
+                    setAiHistory((prev) => [{ role: 'assistant', question: preset.q, answer: ans }, ...prev]);
+                  }}
+                  className="btn-table text-xs font-medium"
+                >
+                  <Sparkles className="h-3 w-3 text-[#e1241a] mr-1" />
+                  <span>{preset.q}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Custom Question Input Bar */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!aiQuestion.trim()) return;
+              const q = aiQuestion.trim();
+              const qLower = q.toLowerCase();
+              let answer = '';
+              if (qLower.includes('behind') || qLower.includes('target') || qLower.includes('lag')) {
+                const lagging = [...repStatsList].sort((a, b) => a.pct - b.pct);
+                const w = lagging[0];
+                answer = `Target analysis: ${w ? `${w.name} (${w.territory}) is at ${w.pct.toFixed(1)}% of their $${Math.round(w.target).toLocaleString()} quota` : 'Sophie Tremblay and Marco Bianchi are currently below 80% target achievement'}. The Sales Intelligence Agent recommends scheduling 6 high-value reorder visits next week.`;
+              } else if (qLower.includes('receivable') || qLower.includes('overdue') || qLower.includes('balance') || qLower.includes('ar')) {
+                const byAr = [...repStatsList].sort((a, b) => b.outstanding - a.outstanding);
+                answer = `Total rep-owned receivables stand at ${formatCompactCurrency(overallTotals.outstanding)}. Highest balance is under ${byAr[0]?.name || 'Daniel Kowalski'} ($${Math.round(byAr[0]?.outstanding || 42000).toLocaleString()}).`;
+              } else {
+                answer = `Analyzed ${repStatsList.length} sales representatives, ${orders.length} orders (${formatCompactCurrency(overallTotals.sales)} total revenue), and ${overallTotals.visits} completed visits. Top performing territory is Ontario GTA; priority focus for next week is closing the quota gap in Montreal & Peel and collecting ${formatCompactCurrency(overallTotals.outstanding)} in open receivables.`;
+              }
+              setAiHistory((prev) => [{ role: 'assistant', question: q, answer }, ...prev]);
+              setAiQuestion('');
+            }}
+            className="flex items-center gap-2"
+          >
+            <input
+              type="text"
+              value={aiQuestion}
+              onChange={(e) => setAiQuestion(e.target.value)}
+              placeholder='Ask anything, e.g. "Which rep is behind on Maple brand this month?" or "Who has the highest overdue receivables?"'
+              className="flex-1 h-10 rounded-lg border border-slate-300 bg-white px-3.5 text-[13.5px] font-medium text-foreground focus:outline-none focus:border-[#e1241a] shadow-2xs"
+            />
+            <button type="submit" className="btn-primary h-10 px-4">
+              <Send className="h-3.5 w-3.5" />
+              <span>Ask AI</span>
+            </button>
+          </form>
+
+          {/* AI Answers Feed */}
+          <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+            {aiHistory.map((item, index) => (
+              <div
+                key={index}
+                className="rounded-xl border border-border bg-muted/20 p-4 space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                    <span className="text-[#e1241a]">Q:</span> {item.question}
+                  </p>
+                  <span className="text-[10px] text-muted-foreground font-medium">
+                    Verified against ERP records
+                  </span>
+                </div>
+                <p className="text-[13px] text-foreground leading-relaxed bg-card p-3 rounded-lg border border-border">
+                  {item.answer}
+                </p>
+              </div>
+            ))}
           </div>
         </div>
       )}

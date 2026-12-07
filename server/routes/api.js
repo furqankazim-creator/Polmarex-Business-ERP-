@@ -1,11 +1,13 @@
 import express from 'express';
+import { generateCustomerDraft } from '../customerDraft.js';
 import {
   getAll,
   getById,
   insert,
   update,
   remove,
-  getFullDB
+  getFullDB,
+  commitRecords
 } from '../db.js';
 import {
   AGENT_SCHEDULES,
@@ -361,6 +363,54 @@ router.post('/customers', (req, res) => {
   res.status(201).json(customer);
 });
 
+router.post('/customers/:id/follow-up-draft', async (req, res) => {
+  const customer = getById('Customer', req.params.id);
+  if (!customer) return res.status(404).json({ error: 'Customer not found.' });
+  if (customer.unsubscribed || customer.consent_marketing !== true) {
+    return res.status(403).json({ error: 'This customer has no active marketing consent.' });
+  }
+
+  const apiKey = process.env.GROQ_API_KEY?.trim();
+  if (!apiKey) return res.status(503).json({ error: 'Set GROQ_API_KEY on the ERP server to generate a draft.' });
+
+  try {
+    const draft = await generateCustomerDraft(customer, apiKey);
+    if (!draft) return res.status(429).json({ error: 'Groq usage limit reached. Try again later.' });
+    return res.json(draft);
+  } catch {
+    return res.status(502).json({ error: 'Groq could not generate a draft. Check the server key and model, then retry.' });
+  }
+});
+
+router.post('/customers/:id/follow-up-review', (req, res) => {
+  const customer = getById('Customer', req.params.id);
+  if (!customer) return res.status(404).json({ error: 'Customer not found.' });
+  if (customer.unsubscribed || customer.consent_marketing !== true) {
+    return res.status(403).json({ error: 'This customer has no active marketing consent.' });
+  }
+  const { subject, body } = req.body || {};
+  if (typeof subject !== 'string' || !subject.trim() || subject.length > 200 || /[\r\n]/.test(subject) ||
+      typeof body !== 'string' || !body.trim() || body.length > 3000) {
+    return res.status(400).json({ error: 'Enter a subject of up to 200 characters and a message of up to 3,000 characters.' });
+  }
+
+  const task = insert('Task', {
+    title: `Review follow-up for ${customer.name}`,
+    description: subject.trim(),
+    follow_up_draft: { subject: subject.trim(), body: body.trim() },
+    agent_key: 'customer_retention',
+    entity_type: 'Customer',
+    entity_id: customer.id,
+    business_unit: customer.business_unit,
+    owner_role: 'Account Representative',
+    due_date: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+    status: 'pending',
+    approval_status: 'pending',
+    requires_approval: true
+  });
+  return res.status(201).json(task);
+});
+
 router.put('/customers/:id', (req, res) => {
   const updated = update('Customer', req.params.id, req.body);
   if (!updated) return res.status(404).json({ error: 'Customer not found' });
@@ -534,8 +584,144 @@ router.get('/tasks', (req, res) => {
   res.json(getAll('Task'));
 });
 
+function approveReplenishment(res, collection, source, inventory) {
+  const purchaseOrder = getById('PurchaseOrder', `PO-${collection}-${source.id}`);
+  if (purchaseOrder) return res.json({ source, purchaseOrder });
+
+  const pending = collection === 'Forecast'
+    ? !source.status || source.status === 'pending_approval'
+    : source.approval_status === 'pending';
+  if (!pending) return res.status(409).json({ error: 'This request is no longer awaiting approval.' });
+
+  const quantity = Number(source.recommended_qty);
+  if (!inventory || !Number.isSafeInteger(quantity) || quantity <= 0) {
+    return res.status(422).json({ error: 'Approval requires a matching warehouse item and a positive whole quantity.' });
+  }
+
+  const order = {
+    id: `PO-${collection}-${source.id}`,
+    inventory_id: inventory.id,
+    sku: inventory.sku,
+    product_name: inventory.product_name,
+    warehouse: inventory.warehouse,
+    business_unit: inventory.business_unit,
+    quantity,
+    status: 'awaiting_receipt'
+  };
+  const approved = collection === 'Forecast'
+    ? { ...source, status: 'approved' }
+    : { ...source, approval_status: 'approved', status: 'completed', approved_at: new Date().toISOString() };
+  commitRecords([
+    [collection, approved],
+    ['PurchaseOrder', order],
+    ['AuditLog', {
+      id: `audit-approval-${order.id}`,
+      action: 'purchase_order.approved',
+      entity_type: 'PurchaseOrder',
+      entity_id: order.id,
+      details: `Approved ${quantity} units of ${order.sku} for ${order.warehouse}.`,
+      occurred_at: new Date().toISOString(),
+      business_unit: order.business_unit
+    }]
+  ]);
+  return res.json({ source: getById(collection, source.id), purchaseOrder: getById('PurchaseOrder', order.id) });
+}
+
+router.post('/forecasts/:id/approve', (req, res) => {
+  const forecast = getById('Forecast', req.params.id);
+  if (!forecast) return res.status(404).json({ error: 'Forecast not found.' });
+
+  const inventory = getAll('InventoryRecord').find((record) =>
+    record.sku === forecast.sku && record.warehouse === forecast.warehouse &&
+    (!forecast.business_unit || record.business_unit === forecast.business_unit)
+  );
+  return approveReplenishment(res, 'Forecast', forecast, inventory);
+});
+
+router.post('/purchase-orders/:id/receive', (req, res) => {
+  const order = getById('PurchaseOrder', req.params.id);
+  if (!order) return res.status(404).json({ error: 'Purchase order not found.' });
+
+  const movementId = `receipt-${order.id}`;
+  const current = getById('InventoryRecord', order.inventory_id);
+  if (order.status === 'received') {
+    return res.json({ purchaseOrder: order, inventory: current, movement: getById('InventoryMovement', movementId) });
+  }
+  if (!current || order.status !== 'awaiting_receipt') {
+    return res.status(409).json({ error: 'This order cannot be received.' });
+  }
+
+  const onHand = Number(current.on_hand ?? current.quantity_on_hand ?? 0) + order.quantity;
+  const available = Number(current.available ?? (onHand - order.quantity - Number(current.reserved ?? 0))) + order.quantity;
+  const stockStatus = available <= 0 ? 'out_of_stock'
+    : available <= Number(current.reorder_point ?? 0) ? 'low_stock'
+    : current.max_stock != null && available > Number(current.max_stock) ? 'overstock' : 'optimal';
+  const inventory = { ...current, on_hand: onHand, quantity_on_hand: onHand, available, stock_status: stockStatus };
+  if (Number(current.avg_daily_sales) > 0) inventory.days_of_cover = available / Number(current.avg_daily_sales);
+
+  const now = new Date().toISOString();
+  const received = { ...order, status: 'received', received_at: now };
+  const movement = {
+    id: movementId,
+    sku: order.sku,
+    product_name: order.product_name,
+    warehouse: order.warehouse,
+    business_unit: order.business_unit,
+    type: 'receipt',
+    quantity: order.quantity,
+    reference: order.id,
+    movement_date: now.slice(0, 10),
+    timestamp: now,
+    note: 'Full purchase order received'
+  };
+
+  commitRecords([
+    ['PurchaseOrder', received],
+    ['InventoryRecord', inventory],
+    ['InventoryMovement', movement],
+    ['AuditLog', {
+      id: `audit-${movementId}`,
+      action: 'purchase_order.received',
+      entity_type: 'PurchaseOrder',
+      entity_id: order.id,
+      details: `Received ${order.quantity} units of ${order.sku} at ${order.warehouse}.`,
+      occurred_at: now,
+      business_unit: order.business_unit
+    }]
+  ]);
+  return res.json({
+    purchaseOrder: getById('PurchaseOrder', order.id),
+    inventory: getById('InventoryRecord', inventory.id),
+    movement: getById('InventoryMovement', movementId)
+  });
+});
+
 router.post('/tasks/:id/approve', (req, res) => {
-  const existingTask = getById('Task', req.params.id) || req.body || {};
+  const storedTask = getById('Task', req.params.id);
+  if (storedTask?.follow_up_draft) {
+    if (storedTask.approval_status === 'approved') return res.json({ task: storedTask, draftApproved: true });
+    if (storedTask.approval_status !== 'pending') {
+      return res.status(409).json({ error: 'This draft is no longer awaiting review.' });
+    }
+    const customer = getById('Customer', storedTask.entity_id);
+    if (!customer || customer.unsubscribed || customer.consent_marketing !== true) {
+      return res.status(403).json({ error: 'This customer has no active marketing consent.' });
+    }
+    const task = update('Task', storedTask.id, {
+      approval_status: 'approved',
+      status: 'completed',
+      approved_at: new Date().toISOString()
+    });
+    return res.json({ task, draftApproved: true });
+  }
+  const existingTask = storedTask || req.body || {};
+  if (existingTask.agent_key === 'inventory_forecasting' || existingTask.agent_label === 'Inventory Forecasting') {
+    if (!storedTask) return res.status(404).json({ error: 'Run the inventory agent to create a saved approval request.' });
+    const inventory = getById('InventoryRecord', storedTask.entity_id);
+    return approveReplenishment(res, 'Task', storedTask, inventory);
+  }
+  if (storedTask?.approval_status === 'approved') return res.json({ task: storedTask, closedLoopAction: 'Task already approved.' });
+  if (storedTask?.approval_status === 'rejected') return res.status(409).json({ error: 'This task was rejected.' });
   const updated = update('Task', req.params.id, {
     approval_status: 'approved',
     status: 'completed',
@@ -550,15 +736,16 @@ router.post('/tasks/:id/approve', (req, res) => {
 
   const title = String(updated.title || existingTask.title || '');
   const agentLabel = String(updated.agent_label || updated.agent_key || existingTask.agent_label || '');
-  let closedLoopAction = 'Approved and queued outward execution';
+  let closedLoopAction = 'Approval recorded.';
 
   // Closed-Loop 1: Lead Generation -> Move Lead to 'contacted' & schedule next follow-up
   if (agentLabel.toLowerCase().includes('lead') || title.toLowerCase().includes('lead')) {
     const leads = getAll('Lead');
-    const targetLead =
-      leads.find((l) => l.id === updated.entity_id || (l.company_name && title.toLowerCase().includes(l.company_name.toLowerCase()))) ||
-      leads.find((l) => l.status === 'new');
-    if (targetLead) {
+    const leadId = updated.entity_id || updated.related_id;
+    const targetLead = leadId
+      ? leads.find((lead) => lead.id === leadId)
+      : leads.find((lead) => lead.company_name && title.toLowerCase().includes(lead.company_name.toLowerCase()));
+    if (targetLead?.status === 'new') {
       const nextFollowUp = new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10);
       update('Lead', targetLead.id, {
         status: 'contacted',
@@ -568,55 +755,8 @@ router.post('/tasks/:id/approve', (req, res) => {
       closedLoopAction = `Lead "${targetLead.company_name}" moved to Contacted stage; follow-up set to ${nextFollowUp}.`;
     }
   }
-  // Closed-Loop 2: Inventory Forecasting -> Create PO Receipt Movement & Replenish Stock
-  else if (agentLabel.toLowerCase().includes('inventory') || title.toLowerCase().includes('replenish') || title.toLowerCase().includes('stock')) {
-    const records = getAll('InventoryRecord');
-    const targetRec =
-      records.find((r) => r.id === updated.entity_id || (r.product_name && title.toLowerCase().includes(r.product_name.toLowerCase()))) ||
-      records.find((r) => (Number(r.available || r.quantity_on_hand) || 0) <= (Number(r.reorder_point) || 100));
-    if (targetRec) {
-      const addQty = Number(updated.recommended_qty) || 120;
-      const newAvail = (Number(targetRec.available || targetRec.quantity_on_hand) || 0) + addQty;
-      const newOnHand = (Number(targetRec.on_hand || targetRec.quantity_on_hand) || 0) + addQty;
-      update('InventoryRecord', targetRec.id, {
-        available: newAvail,
-        on_hand: newOnHand,
-        quantity_on_hand: newOnHand,
-        stock_status: 'optimal'
-      });
-      insert('InventoryMovement', {
-        sku: targetRec.sku || 'PO-SKU',
-        type: 'receipt',
-        warehouse: targetRec.warehouse || 'Toronto Distribution Centre',
-        quantity: addQty,
-        reference: 'PO-AI-' + Math.floor(10000 + Math.random() * 90000),
-        note: `Automated PO replenishment approved via AI Agents Centre`,
-        timestamp: new Date().toISOString()
-      });
-      closedLoopAction = `Purchase Order created for +${addQty} units of ${targetRec.product_name || targetRec.sku}.`;
-    }
-  }
-  // Closed-Loop 3: Customer Retention -> Update Customer last outreach & active status
-  else if (agentLabel.toLowerCase().includes('retention') || title.toLowerCase().includes('reactivation') || title.toLowerCase().includes('churn')) {
-    const customers = getAll('Customer');
-    const targetCust =
-      customers.find((c) => c.id === updated.entity_id || (c.name && title.toLowerCase().includes(c.name.toLowerCase()))) ||
-      customers.find((c) => c.segment === 'at_risk' || c.segment === 'inactive');
-    if (targetCust) {
-      update('Customer', targetCust.id, {
-        last_contacted: new Date().toISOString().slice(0, 10),
-        notes: `${targetCust.notes ? targetCust.notes + ' · ' : ''}AI Retention Offer sent (${new Date().toISOString().slice(0, 10)})`
-      });
-      closedLoopAction = `Retention follow-up & promo catalog dispatched to ${targetCust.name}.`;
-    }
-  }
-  // Closed-Loop 4: Sales Intelligence -> Publish weekly route plan
-  else if (agentLabel.toLowerCase().includes('sales') || title.toLowerCase().includes('route')) {
-    closedLoopAction = `Weekly territory route plan published to Sales Rep dashboard.`;
-  }
-
   insert('Notification', {
-    title: `AI Action Executed: ${title.replace('Approval needed: ', '')}`,
+    title: `Approved: ${title.replace('Approval needed: ', '')}`,
     message: closedLoopAction,
     type: 'agent_execution',
     severity: 'info',
@@ -636,6 +776,10 @@ router.post('/tasks/:id/approve', (req, res) => {
 });
 
 router.post('/tasks/:id/reject', (req, res) => {
+  const task = getById('Task', req.params.id);
+  if ((task?.agent_key === 'inventory_forecasting' || task?.follow_up_draft) && task.approval_status === 'approved') {
+    return res.status(409).json({ error: 'This task has already been approved.' });
+  }
   const updated = update('Task', req.params.id, {
     approval_status: 'rejected',
     status: 'cancelled'
@@ -759,6 +903,9 @@ router.get('/export/:type', (req, res) => {
       break;
     case 'orders':
       items = getAll('Order');
+      break;
+    case 'forecasts':
+      items = getAll('Forecast');
       break;
     case 'inventory':
       items = getAll('InventoryRecord');

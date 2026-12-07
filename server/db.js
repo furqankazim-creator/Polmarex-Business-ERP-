@@ -5,8 +5,10 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const DATA_DIR = path.join(__dirname, 'data');
-const DB_FILE = path.join(DATA_DIR, 'db.json');
+const isVercel = Boolean(process.env.VERCEL);
+const DATA_DIR = isVercel ? '/tmp' : path.join(__dirname, 'data');
+const DB_FILE = path.join(DATA_DIR, isVercel ? 'polmarex-erp-db.json' : 'db.json');
+const SEED_DB_FILE = path.join(__dirname, 'data', 'db.json');
 const INITIAL_DATA_FILE = path.join(__dirname, '../src/data/initialData.json');
 
 // Ensure data directory exists
@@ -16,7 +18,7 @@ if (!fs.existsSync(DATA_DIR)) {
 
 let db = {};
 
-// Load database from file or initialize from initialData.json
+// Load database from file or initialize from seed/initialData.json
 export function initDB() {
   if (fs.existsSync(DB_FILE)) {
     try {
@@ -25,7 +27,20 @@ export function initDB() {
       console.log('Loaded database from', DB_FILE);
       return;
     } catch (err) {
-      console.error('Error loading db.json, falling back to initialData:', err);
+      console.error('Error loading db.json, falling back to seed:', err);
+    }
+  }
+
+  // On Vercel (or fresh runtime), seed /tmp from bundled server/data/db.json first
+  if (isVercel && fs.existsSync(SEED_DB_FILE)) {
+    try {
+      const raw = fs.readFileSync(SEED_DB_FILE, 'utf-8');
+      db = JSON.parse(raw);
+      saveDB();
+      console.log('Seeded Vercel /tmp database from', SEED_DB_FILE);
+      return;
+    } catch (err) {
+      console.error('Error loading bundled db.json, falling back to initialData:', err);
     }
   }
 
@@ -107,3 +122,22 @@ export function getFullDB() {
   return db;
 }
 
+
+// Publish related record changes together so a failed write leaves the prior state intact.
+export function commitRecords(changes) {
+  const next = { ...db };
+  const timestamp = new Date().toISOString();
+  for (const [collectionName, record] of changes) {
+    const collection = next[collectionName] || [];
+    const index = collection.findIndex((item) => String(item.id) === String(record.id));
+    const saved = { created_date: timestamp, ...record, updated_date: timestamp };
+    next[collectionName] = index === -1
+      ? [saved, ...collection]
+      : collection.map((item, position) => position === index ? saved : item);
+  }
+
+  const temporaryFile = DB_FILE + '.pending';
+  fs.writeFileSync(temporaryFile, JSON.stringify(next, null, 2), 'utf-8');
+  fs.renameSync(temporaryFile, DB_FILE);
+  db = next;
+}

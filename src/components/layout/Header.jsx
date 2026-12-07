@@ -18,11 +18,10 @@ export default function Header({ onToggleSidebar }) {
   } = useApp();
 
   const unreadCount = entities.Notification?.filter((n) => !n.read)?.length || 0;
-  const pendingApprovals = entities.Task?.filter((t) => t.approval_status === 'pending')?.length || 0;
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-border bg-card px-4 sm:px-6 shadow-sm transition-colors duration-200">
-      <div className="flex items-center gap-3 flex-1 max-w-xl">
+    <header className="erp-toolbar sticky top-0 z-30 flex min-h-16 w-full flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2 sm:px-6 shadow-sm transition-colors duration-200">
+      <div className="flex w-full min-w-0 items-center gap-2 lg:flex-1 lg:max-w-xl">
         <button
           onClick={onToggleSidebar}
           className="rounded-md p-1.5 text-muted-foreground hover:bg-secondary lg:hidden"
@@ -39,7 +38,7 @@ export default function Header({ onToggleSidebar }) {
         />
 
         {/* Global Search Bar */}
-        <div className="relative w-full">
+        <div className="relative min-w-0 flex-1">
           <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground pointer-events-none" />
           <input
             type="text"
@@ -52,30 +51,32 @@ export default function Header({ onToggleSidebar }) {
       </div>
 
       {/* Global Filter Selectors & User Info */}
-      <div className="flex items-center gap-2 sm:gap-3 ml-4">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 lg:justify-end xl:gap-3">
         {/* Company Selector */}
-        <div className="relative hidden md:flex items-center">
+        <div className="relative flex items-center">
           <Building2 className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground pointer-events-none" />
           <select
+            aria-label="Company"
             value={company}
             onChange={(e) => setCompany(e.target.value)}
-            className="h-10 appearance-none rounded-lg border border-slate-300 bg-card pl-9 pr-9 py-2 text-[13.5px] font-medium text-foreground focus:border-primary focus:outline-none hover:bg-muted/50 cursor-pointer shadow-2xs transition-colors"
+            className="h-10 appearance-none rounded-lg border border-slate-300 bg-card pl-8 pr-6 py-2 text-[13.5px] font-medium text-foreground focus:border-primary focus:outline-none hover:bg-muted/50 cursor-pointer shadow-2xs transition-colors"
           >
             <option value="all">All companies</option>
             <option value="PRM">Premier Polmarex</option>
             <option value="MML">Maple Mart</option>
             <option value="NUG">Nutro Gusto</option>
           </select>
-          <ChevronDown className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+          <ChevronDown className="absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground pointer-events-none" />
         </div>
 
         {/* Date Selector */}
         <div className="relative flex items-center">
           <Calendar className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground pointer-events-none" />
           <select
+            aria-label="Date range"
             value={period}
             onChange={(e) => setPeriod(e.target.value)}
-            className="h-10 appearance-none rounded-lg border border-slate-300 bg-card pl-9 pr-9 py-2 text-[13.5px] font-medium text-foreground focus:border-primary focus:outline-none hover:bg-muted/50 cursor-pointer shadow-2xs transition-colors"
+            className="h-10 appearance-none rounded-lg border border-slate-300 bg-card pl-8 pr-6 py-2 text-[13.5px] font-medium text-foreground focus:border-primary focus:outline-none hover:bg-muted/50 cursor-pointer shadow-2xs transition-colors"
           >
             {periodOptions.map((opt) => (
               <option key={opt.key} value={opt.key}>
@@ -83,7 +84,7 @@ export default function Header({ onToggleSidebar }) {
               </option>
             ))}
           </select>
-          <ChevronDown className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+          <ChevronDown className="absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground pointer-events-none" />
         </div>
 
         {/* Light / Dark Theme Toggle */}
@@ -104,6 +105,7 @@ export default function Header({ onToggleSidebar }) {
         <button
           onClick={() => navigate('/notifications')}
           className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shadow-2xs"
+          aria-label="Notifications"
           title={`${unreadCount} unread alerts`}
         >
           <Bell className="h-4 w-4" />
@@ -115,7 +117,7 @@ export default function Header({ onToggleSidebar }) {
         </button>
 
         {/* User Avatar */}
-        <div className="flex items-center gap-2.5 pl-2 border-l border-border cursor-pointer select-none" onClick={() => navigate('/settings')}>
+        <button type="button" aria-label="User settings" className="flex items-center gap-2.5 pl-2 border-l border-border cursor-pointer select-none" onClick={() => navigate('/settings')}>
           <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#e1241a] text-xs font-bold text-white shadow-2xs">
             FK
           </div>
@@ -124,7 +126,7 @@ export default function Header({ onToggleSidebar }) {
             <p className="text-[9px] font-bold tracking-wider text-muted-foreground uppercase">USER</p>
           </div>
           <ChevronDown className="h-3 w-3 text-muted-foreground hidden xl:block" />
-        </div>
+        </button>
       </div>
     </header>
   );

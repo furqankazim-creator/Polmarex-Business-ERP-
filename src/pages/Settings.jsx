@@ -219,25 +219,25 @@ export default function Settings() {
       email: inviteForm.email,
       role: inviteForm.role,
       business_unit: inviteForm.business_unit,
-      status: 'Invited (Pending)',
-      invited_at: 'Oct 14, 2026'
+      status: 'Demo invitation',
+      invited_at: new Date().toISOString().slice(0, 10)
     };
 
     setUsers((prev) => [newUser, ...prev]);
 
     // Append audit log entry
     const newAudit = {
-      when: 'Oct 14, 2026',
+      when: new Date().toLocaleDateString(),
       user: 'Furqan Kazim (User)',
-      action: 'User.Invited',
-      detail: `Sent workspace invitation to ${inviteForm.email} as ${inviteForm.role}.`,
+      action: 'User.DemoInvitation',
+      detail: `Previewed workspace invitation for ${inviteForm.email} as ${inviteForm.role}.`,
       severity: 'Info'
     };
     setAuditLogs((prev) => [newAudit, ...prev]);
 
     showToast({
-      title: 'Invitation Sent',
-      description: `Access invitation sent to ${inviteForm.email} with role ${inviteForm.role}.`
+      title: 'Demo invitation created',
+      description: `Previewed access for ${inviteForm.email} with the ${inviteForm.role} role.`
     });
 
     setIsInviteModalOpen(false);
@@ -251,7 +251,7 @@ export default function Settings() {
   return (
     <div className="space-y-6">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+      <div className="erp-page-heading flex flex-col sm:flex-row sm:items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold font-heading text-foreground tracking-tight">
             Settings & user management
@@ -267,7 +267,7 @@ export default function Settings() {
           className="btn-primary self-start shrink-0"
         >
           <UserPlus className="w-3.5 h-3.5" />
-          <span>Invite user</span>
+          <span>Preview invitation</span>
         </button>
       </div>
 
@@ -606,9 +606,10 @@ export default function Settings() {
             <div className="p-4 border-b border-border flex items-center justify-between bg-muted/20">
               <div className="flex items-center gap-2">
                 <UserPlus className="w-4 h-4 text-primary" />
-                <h3 className="text-sm font-bold text-foreground">Invite a user</h3>
+                <h3 className="text-sm font-bold text-foreground">Preview user invitation</h3>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => setIsInviteModalOpen(false)}
                 className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
               >
@@ -677,7 +678,7 @@ export default function Settings() {
                   className="btn-primary"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  <span>Send Invitation</span>
+                  <span>Create demo invitation</span>
                 </button>
               </div>
             </form>

@@ -12,3 +12,9 @@ Premier Polmarex Inc. Enterprise Resource Planning (ERP) & AI Operations Platfor
 - **AI Agents Centre**: 4 specialized AI agents (`Customer Retention`, `Inventory Forecasting`, `Lead Generation`, `Sales Intelligence`) with Human-in-the-Loop approval queue.
 - **Light & Dark Theme**: Full support for Light Mode and Obsidian-Slate Dark Mode.
 
+
+## Test AI customer follow-ups with Groq
+
+With Node.js 22, put a Groq test key in the ignored root `.env` file under `GROQ_API_KEY`. Optionally set `GROQ_MODEL` to a Groq chat model that supports JSON output. The default is `openai/gpt-oss-20b`.
+
+Start the backend with `node --env-file=.env server/server.js` and the frontend with `npm run dev`. In Customers, open a consenting sample customer's follow-up, generate a draft, and queue it for review in AI Agents. Approval records the review for manual follow-up.

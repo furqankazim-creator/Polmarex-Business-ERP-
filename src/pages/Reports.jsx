@@ -178,7 +178,7 @@ export default function Reports() {
   return (
     <div className="space-y-5">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+      <div className="erp-page-heading flex flex-col sm:flex-row sm:items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold font-heading text-foreground tracking-tight">
             Reports & analytics

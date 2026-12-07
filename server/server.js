@@ -12,9 +12,11 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Initialize persistent database & automated AI scheduler
+// Initialize persistent database (& local scheduler outside Vercel serverless)
 initDB();
-startAutomatedScheduler();
+if (!process.env.VERCEL) {
+  startAutomatedScheduler();
+}
 
 // Middleware
 app.use(cors({
@@ -74,13 +76,15 @@ app.use((err, req, res, next) => {
   });
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`===============================================`);
-  console.log(`🚀 Premier Polmarex ERP Backend Server Started`);
-  console.log(`📡 Listening on http://localhost:${PORT}`);
-  console.log(`📊 Health check: http://localhost:${PORT}/api/health`);
-  console.log(`===============================================`);
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`===============================================`);
+    console.log(`🚀 Premier Polmarex ERP Backend Server Started`);
+    console.log(`📡 Listening on http://localhost:${PORT}`);
+    console.log(`📊 Health check: http://localhost:${PORT}/api/health`);
+    console.log(`===============================================`);
+  });
+}
 
 export default app;
 

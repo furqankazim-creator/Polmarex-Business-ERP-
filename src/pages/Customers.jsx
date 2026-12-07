@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   Users,
   TriangleAlert,
@@ -31,6 +31,8 @@ import {
   CheckCheck
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { needsFollowUp } from '../utils/dailyWork';
+import { api } from '../api/apiClient';
 import { useApp } from '../context/AppContext';
 
 // Badge styling map matching Base44 Cg and wg
@@ -70,17 +72,18 @@ const SEGMENT_CONFIG = {
 const TAB_OPTIONS = [
   { key: 'all', label: 'All customers' },
   { key: 'active', label: 'Active' },
+  { key: 'follow_up', label: 'Needs follow-up' },
   { key: 'at_risk', label: 'At Risk' },
   { key: 'inactive', label: 'Inactive' },
   { key: 'high_value', label: 'High Value' },
   { key: 'new', label: 'New Customer' }
 ];
 
-export default function Customers() {
-  const { company, companyLabel, entities, addCustomer, importCustomers, createTask, showToast, exportCSV } = useApp();
+export default function Customers({ initialSegment = 'all' }) {
+  const { company, companyLabel, entities, setEntities, addCustomer, importCustomers, showToast, exportCSV } = useApp();
 
   // Filter states
-  const [segmentTab, setSegmentTab] = useState('all');
+  const [segmentTab, setSegmentTab] = useState(initialSegment);
   const [searchTerm, setSearchTerm] = useState('');
   const [repFilter, setRepFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -102,6 +105,7 @@ export default function Customers() {
 
   // Follow-up generator state
   const [isGenerating, setIsGenerating] = useState(false);
+  const draftRequest = useRef(0);
   const [generatedDraft, setGeneratedDraft] = useState(null);
   const [draftSubject, setDraftSubject] = useState('');
   const [draftBody, setDraftBody] = useState('');
@@ -157,7 +161,7 @@ export default function Customers() {
   const filteredCustomers = useMemo(() => {
     return scopedCustomers
       .filter((c) => {
-        if (segmentTab !== 'all' && c.segment !== segmentTab) return false;
+        if (segmentTab === 'follow_up' ? !needsFollowUp(c) : segmentTab !== 'all' && c.segment !== segmentTab) return false;
         if (repFilter !== 'all' && c.assigned_rep !== repFilter) return false;
         if (typeFilter !== 'all' && (c.customer_type || '').toLowerCase() !== typeFilter.toLowerCase()) return false;
         if (searchTerm.trim()) {
@@ -220,67 +224,46 @@ export default function Customers() {
   // Open Follow-up Modal
   const openFollowUp = (customer, e) => {
     if (e) e.stopPropagation();
+    draftRequest.current += 1;
+    setIsGenerating(false);
     setFollowUpCustomer(customer);
     setGeneratedDraft(null);
     setDraftSubject('');
     setDraftBody('');
   };
 
-  // Trigger AI Follow-up Generation
-  const handleGenerateFollowUp = () => {
-    if (!followUpCustomer) return;
+  const handleGenerateFollowUp = async () => {
+    if (!followUpCustomer || isGenerating || followUpCustomer.unsubscribed || followUpCustomer.consent_marketing !== true) return;
+    const requestId = ++draftRequest.current;
     setIsGenerating(true);
-
-    setTimeout(() => {
-      const cust = followUpCustomer;
-      const isOverdue = Number(cust.outstanding_balance) > 0;
-      const lastOrder = cust.last_order_date || 'recently';
-      const avgVal = formatCurrency(cust.avg_order_value);
-
-      let subject = `Polmarex Partnership Update & Seasonal Catalogue - ${cust.name}`;
-      let body = `Dear ${cust.name} Team,\n\nI hope you're having a productive week. We noticed it has been a short while since your last wholesale replenishment on ${lastOrder}.\n\nBased on your previous order frequency and volume (averaging ${avgVal} per shipment), we have reserved allocation for your upcoming reorder window. In addition, our seasonal catalogue includes high-demand items tailored to your preferred categories:\n- Herbapol Fruit Syrups & Herbal Teas (250ml / 500ml)\n- Krakus Sweet Gherkins & Speciality Preserves\n- Polmarex Confectionery & Wafer Selection\n\nWould you have 10 minutes this week for a brief check-in, or would you like us to generate a draft replenishment order directly based on your standard assortment?\n\nWarm regards,\n${cust.assigned_rep || 'The Polmarex Sales Team'}\nPremier Polmarex Inc.`;
-
-      let rationale = `Customer order velocity decreased over the past reorder cycle. Account lifetime spend is ${formatCurrency(cust.total_spend)}. Prompting replenishment with preferred categories prevents churn risk.`;
-
-      if (cust.segment === 'inactive') {
-        subject = `We miss working with ${cust.name} - Special Reactivation Allowance`;
-        body = `Dear Purchasing Team at ${cust.name},\n\nWe wanted to reconnect and share some exciting new additions to our direct European import distribution catalogue.\n\nTo help reactivate your ordering schedule, we are pleased to offer a 5% promotional volume allowance on your next purchase order of $2,500 or more, along with priority refrigerated freight handling.\n\nPlease let us know if we can deliver updated wholesale pricing and sample batches to your location at ${cust.address || cust.city}.\n\nBest regards,\n${cust.assigned_rep || 'Account Management'}`;
-        rationale = `Inactive account with over 90 days of dormancy. Reconnect with reactivation volume allowance and priority freight.`;
+    try {
+      const draft = await api.generateCustomerFollowUp(followUpCustomer.id);
+      if (draftRequest.current !== requestId) return;
+      setGeneratedDraft(draft);
+      setDraftSubject(draft.subject);
+      setDraftBody(draft.body);
+    } catch (error) {
+      if (draftRequest.current === requestId) {
+        showToast({ title: 'Draft unavailable', description: error.message, variant: 'destructive' });
       }
-
-      setGeneratedDraft({
-        rationale,
-        recommended_products: cust.preferred_categories || [
-          'Herbapol Syrups',
-          'Krakus Speciality Pickles',
-          'Bio Polish Herbal Infusions',
-          'Wawel Chocolate Confections'
-        ]
-      });
-      setDraftSubject(subject);
-      setDraftBody(body);
-      setIsGenerating(false);
-    }, 600);
+    } finally {
+      if (draftRequest.current === requestId) setIsGenerating(false);
+    }
   };
 
-  // Queue Task for Approval
-  const handleQueueTask = () => {
-    if (!followUpCustomer) return;
+  const handleQueueTask = async () => {
+    if (!followUpCustomer || isQueueing || isGenerating) return;
     setIsQueueing(true);
-
-    setTimeout(() => {
-      createTask({
-        title: `Approve follow-up message for ${followUpCustomer.name}`,
-        description: `Drafted by Customer Retention Agent: "${draftSubject}". Total lifetime spend: ${formatCurrency(followUpCustomer.total_spend)}.`,
-        agent_key: 'customer_retention',
-        business_unit: followUpCustomer.business_unit || 'PRM',
-        priority: followUpCustomer.segment === 'high_value' ? 'high' : 'medium',
-        due_date: new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10),
-        owner_role: 'Account Representative'
-      });
-      setIsQueueing(false);
+    try {
+      const task = await api.queueCustomerFollowUp(followUpCustomer.id, { subject: draftSubject, body: draftBody });
+      setEntities((prev) => ({ ...prev, Task: [task, ...(prev.Task || [])] }));
+      showToast({ title: 'Draft sent for approval', description: 'You can find it under Approvals.' });
       setFollowUpCustomer(null);
-    }, 400);
+    } catch (error) {
+      showToast({ title: 'Draft could not be queued', description: error.message, variant: 'destructive' });
+    } finally {
+      setIsQueueing(false);
+    }
   };
 
   // Add new customer submission
@@ -550,15 +533,15 @@ export default function Customers() {
   return (
     <div className="space-y-5">
       {/* Page Title & Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="erp-page-heading flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold font-heading text-foreground">Customers / CRM</h1>
+          <h1 className="text-2xl font-bold font-heading text-foreground">Customers</h1>
           <p className="text-xs text-muted-foreground mt-1 max-w-3xl">
             Segments, purchase history and retention signals for {companyLabel.toLowerCase()}. Inactivity thresholds: at risk after 45 days, inactive after 90 days without an order.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => {
               setIsImportModalOpen(true);
@@ -688,7 +671,7 @@ export default function Customers() {
           const isActive = segmentTab === tab.key;
           let count = scopedCustomers.length;
           if (tab.key !== 'all') {
-            count = kpiStats[tab.key]?.count || 0;
+            count = tab.key === 'follow_up' ? scopedCustomers.filter(needsFollowUp).length : kpiStats[tab.key]?.count || 0;
           }
           return (
             <button
@@ -906,7 +889,7 @@ export default function Customers() {
                             className="btn-table"
                           >
                             <Sparkles className="mr-1 h-3 w-3 text-primary" />
-                            <span>Follow-up</span>
+                            <span>Draft follow-up</span>
                           </button>
                         </div>
                       </td>
@@ -922,7 +905,7 @@ export default function Customers() {
             <div className="border-t border-border p-3 text-center bg-muted/20">
               <button
                 onClick={() => setVisibleCount((prev) => prev + 30)}
-                className="btn-secondary"
+                className="btn-secondary btn-pagination"
               >
                 Load more customers (Showing {visibleCount} of {filteredCustomers.length})
               </button>
@@ -956,6 +939,7 @@ export default function Customers() {
                 </p>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => setSelectedCustomer(null)}
                 className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
               >
@@ -1058,14 +1042,14 @@ export default function Customers() {
                 className="inline-flex items-center rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground shadow-sm hover:bg-primary/90"
               >
                 <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-                Personalised Follow-up
+                Draft a follow-up
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* AI Personalised Follow-up Modal Matching O7 */}
+      {/* AI Draft a follow-up Modal Matching O7 */}
       {followUpCustomer && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in">
           <div className="max-h-[90vh] max-w-2xl w-full rounded-xl border border-border bg-card p-6 shadow-2xl overflow-y-auto space-y-5">
@@ -1073,14 +1057,18 @@ export default function Customers() {
             <div className="flex items-start justify-between">
               <div>
                 <h2 className="text-lg font-bold font-heading text-foreground">
-                  Personalised follow-up · {followUpCustomer.name}
+                  Draft a follow-up for {followUpCustomer.name}
                 </h2>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {followUpCustomer.order_count || 0} orders · average {formatCurrency(followUpCustomer.avg_order_value)} · last order {followUpCustomer.last_order_date || '—'} · outstanding {formatCurrency(followUpCustomer.outstanding_balance)}
                 </p>
               </div>
               <button
-                onClick={() => setFollowUpCustomer(null)}
+                aria-label="Close"
+                onClick={() => {
+                  draftRequest.current += 1;
+                  setFollowUpCustomer(null);
+                }}
                 className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 <X className="h-5 w-5" />
@@ -1088,10 +1076,10 @@ export default function Customers() {
             </div>
 
             {/* Marketing Consent Warning */}
-            {followUpCustomer.unsubscribed || followUpCustomer.consent_marketing === false ? (
+            {followUpCustomer.unsubscribed || followUpCustomer.consent_marketing !== true ? (
               <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                This customer has withdrawn marketing consent or unsubscribed. No automated message can be drafted or sent for this account.
+                This customer has no active marketing consent.
               </div>
             ) : (
               <>
@@ -1110,7 +1098,7 @@ export default function Customers() {
                     ) : (
                       <>
                         <Sparkles className="mr-2 h-3.5 w-3.5" />
-                        {generatedDraft ? 'Regenerate draft' : 'Generate personalised message'}
+                        {generatedDraft ? 'Regenerate draft' : 'Generate draft'}
                       </>
                     )}
                   </button>
@@ -1143,7 +1131,7 @@ export default function Customers() {
                       <div className="rounded-lg border border-border p-3 bg-card">
                         <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                           <ShoppingCart className="h-3.5 w-3.5 text-primary" />
-                          Recommended from their purchase history
+                          Preferred categories
                         </p>
                         <div className="flex flex-wrap gap-1.5">
                           {generatedDraft.recommended_products.map((item, idx) => (
@@ -1186,15 +1174,18 @@ export default function Customers() {
             {/* Footer Buttons */}
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
               <button
-                onClick={() => setFollowUpCustomer(null)}
+                onClick={() => {
+                  draftRequest.current += 1;
+                  setFollowUpCustomer(null);
+                }}
                 className="rounded-lg border border-border px-3.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
               >
                 Cancel
               </button>
-              {generatedDraft && !(followUpCustomer.unsubscribed || followUpCustomer.consent_marketing === false) && (
+              {generatedDraft && !(followUpCustomer.unsubscribed || followUpCustomer.consent_marketing !== true) && (
                 <button
                   onClick={handleQueueTask}
-                  disabled={isQueueing}
+                  disabled={isQueueing || isGenerating || !draftSubject.trim() || !draftBody.trim()}
                   className="inline-flex items-center rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50"
                 >
                   {isQueueing ? (
@@ -1205,7 +1196,7 @@ export default function Customers() {
                   ) : (
                     <>
                       <Send className="mr-2 h-3.5 w-3.5" />
-                      Queue for approval
+                      Send for approval
                     </>
                   )}
                 </button>
@@ -1227,6 +1218,7 @@ export default function Customers() {
                 </p>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => setIsAddCustomerOpen(false)}
                 className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
               >
@@ -1395,6 +1387,7 @@ export default function Customers() {
                 </div>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => {
                   setIsImportModalOpen(false);
                   setImportFile(null);

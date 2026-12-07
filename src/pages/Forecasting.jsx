@@ -17,10 +17,11 @@ import {
   RefreshCw,
   Download
 } from 'lucide-react';
+import { api } from '../api/apiClient';
 import { useApp } from '../context/AppContext';
 
 export default function Forecasting() {
-  const { company, companyLabel, entities, setEntities, showToast, exportCSV } = useApp();
+  const { company, companyLabel, entities, setEntities, runAgents, showToast, exportCSV } = useApp();
 
   // Local state for forecast records
   const [forecasts, setForecasts] = useState(() => {
@@ -81,62 +82,19 @@ export default function Forecasting() {
   const awaitingApprovalCount = forecasts.filter((f) => f.status === 'pending_approval' || !f.status).length;
 
   // Actions
-  const handleApprove = (forecastId) => {
-    const item = forecasts.find((f) => f.id === forecastId);
-    if (!item) return;
-
-    setForecasts((prev) =>
-      prev.map((f) => (f.id === forecastId ? { ...f, status: 'approved' } : f))
-    );
-
-    // Also persist in global entities (Task & AuditLog)
-    if (setEntities) {
-      setEntities((prev) => {
-        const updatedForecasts = (prev.Forecast || []).map((f) =>
-          f.id === forecastId ? { ...f, status: 'approved' } : f
-        );
-        const newTask = {
-          id: 'tsk_po_' + Date.now(),
-          title: `Create PO: ${item.recommended_qty} units of ${item.product_name}`,
-          description: `Replenishment recommendation approved for ${item.warehouse}. Lead time: ${item.supplier_lead_time} days.`,
-          agent_key: 'inventory_forecasting',
-          business_unit: item.business_unit || 'PRM',
-          due_date: new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10),
-          priority: item.stockout_risk === 'high' ? 'high' : 'medium',
-          owner_role: 'Procurement Specialist',
-          status: 'pending',
-          requires_approval: false,
-          created_date: new Date().toISOString()
-        };
-        const auditLog = {
-          id: 'aud_' + Date.now(),
-          user_name: 'Furqan Kazim',
-          user_email: 'furqan@polmarex.ca',
-          action: 'forecast.approved',
-          entity_type: 'Forecast',
-          entity_id: forecastId,
-          entity_name: item.product_name,
-          details: `Approved recommended purchase order quantity of ${item.recommended_qty} units.`,
-          occurred_at: new Date().toISOString(),
-          severity: 'info',
-          business_unit: item.business_unit || 'PRM'
-        };
-        return {
-          ...prev,
-          Forecast: updatedForecasts,
-          Task: [newTask, ...(prev.Task || [])],
-          AuditLog: [auditLog, ...(prev.AuditLog || [])]
-        };
-      });
-    }
-
-    showToast({
-      title: 'Recommendation Approved',
-      description: `Purchase order task created for ${item.recommended_qty} units of ${item.product_name}.`
-    });
-
-    if (selectedForecast && selectedForecast.id === forecastId) {
-      setSelectedForecast((prev) => ({ ...prev, status: 'approved' }));
+  const handleApprove = async (forecastId) => {
+    try {
+      const { source, purchaseOrder } = await api.approveForecast(forecastId);
+      setForecasts((prev) => prev.map((forecast) => forecast.id === forecastId ? source : forecast));
+      setSelectedForecast((prev) => prev?.id === forecastId ? source : prev);
+      setEntities((prev) => ({
+        ...prev,
+        Forecast: (prev.Forecast || []).map((forecast) => forecast.id === forecastId ? source : forecast),
+        PurchaseOrder: [purchaseOrder, ...(prev.PurchaseOrder || []).filter((order) => order.id !== purchaseOrder.id)]
+      }));
+      showToast({ title: 'Purchase order approved', description: 'Receive the order in Inventory when the goods arrive.' });
+    } catch (error) {
+      showToast({ title: 'Approval failed', description: error.message, variant: 'destructive' });
     }
   };
 
@@ -167,21 +125,22 @@ export default function Forecasting() {
     }
   };
 
-  const handleRunAgent = () => {
+  const handleRunAgent = async () => {
     setIsRunningAgent(true);
-    setTimeout(() => {
+    try {
+      const [result] = await runAgents('inventory_forecasting');
+      showToast({ title: 'Inventory check complete', description: result.run.summary });
+    } catch (error) {
+      showToast({ title: 'Inventory check failed', description: error.message, variant: 'destructive' });
+    } finally {
       setIsRunningAgent(false);
-      showToast({
-        title: 'Inventory Agent Finished',
-        description: 'Analyzed 18 SKUs across 3 warehouses. Demand predictions & replenishment units are up to date.'
-      });
-    }, 1200);
+    }
   };
 
   return (
     <div className="space-y-5">
       {/* Page Header */}
-      <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+      <div className="erp-page-heading flex flex-col md:flex-row md:items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold font-heading text-foreground tracking-tight">Demand forecasting</h1>
           <p className="text-[13.5px] text-slate-700 mt-1 max-w-3xl font-normal leading-relaxed">
@@ -190,9 +149,9 @@ export default function Forecasting() {
         </div>
 
         {/* Top-Right Action Buttons */}
-        <div className="flex items-center gap-2 self-start shrink-0">
+        <div className="flex flex-wrap items-center gap-2 self-start">
           <button
-            onClick={() => exportCSV('inventory')}
+            onClick={() => exportCSV('forecasts')}
             className="btn-secondary"
           >
             <Download className="w-3.5 h-3.5 text-muted-foreground mr-1.5" />
@@ -506,7 +465,7 @@ export default function Forecasting() {
           <div className="border-t border-border p-3 text-center bg-muted/20">
             <button
               onClick={() => setVisibleCount((prev) => prev + 30)}
-              className="btn-secondary"
+              className="btn-secondary btn-pagination"
             >
               Load more forecasts ({filteredForecasts.length - visibleCount} remaining)
             </button>
@@ -540,6 +499,7 @@ export default function Forecasting() {
                 </p>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => setSelectedForecast(null)}
                 className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
               >
@@ -660,6 +620,7 @@ export default function Forecasting() {
                 <h3 className="text-sm font-bold text-foreground">Forecast Calculation Methodology</h3>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => setShowBasisModal(false)}
                 className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
               >

@@ -263,7 +263,7 @@ export default function Receivables() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="erp-page-heading flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold font-heading text-foreground">Receivables & invoices</h1>
           <p className="text-[13.5px] text-slate-700 font-normal leading-relaxed mt-1 max-w-3xl">
@@ -648,7 +648,7 @@ export default function Receivables() {
               <div className="border-t border-border p-3 text-center bg-muted/20">
                 <button
                   onClick={() => setVisibleCount((prev) => prev + 30)}
-                  className="btn-secondary"
+                  className="btn-secondary btn-pagination"
                 >
                   Load more invoices (Showing {visibleCount} of {filteredInvoices.length})
                 </button>
@@ -672,6 +672,7 @@ export default function Receivables() {
                 </p>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => setIsStatementOpen(false)}
                 className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
               >
@@ -797,6 +798,7 @@ export default function Receivables() {
                 </p>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => setIsPayModalOpen(false)}
                 className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
               >

@@ -76,7 +76,8 @@ export default function OverviewDashboard() {
     periodLabel,
     cutoffDate,
     entities,
-    runAllAgents,
+    runAgents,
+    showToast,
     navigate
   } = useApp();
 
@@ -374,18 +375,22 @@ export default function OverviewDashboard() {
     { name: 'Over 90 days', value: 2364, fill: AGING_PALETTE.over_90 },
   ];
 
-  const handleRunAgents = () => {
+  const handleRunAgents = async () => {
     setIsRunning(true);
-    setTimeout(() => {
-      runAllAgents();
+    try {
+      await runAgents();
+      showToast({ title: 'Agent run complete' });
+    } catch (error) {
+      showToast({ title: 'Agent run failed', description: error.message, variant: 'destructive' });
+    } finally {
       setIsRunning(false);
-    }, 1200);
+    }
   };
 
   return (
     <div className="space-y-6">
       {/* Title & Filter Pills */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="erp-page-heading flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold font-heading text-foreground">
             Overview dashboard
@@ -610,7 +615,7 @@ export default function OverviewDashboard() {
         {/* AI Insights Card (Span 1) */}
         <div className="rounded-xl border border-border bg-card shadow-[0_1px_2px_rgba(0,0,0,0.04)] flex flex-col overflow-hidden">
           {/* Header */}
-          <div className="p-4 border-b border-border flex items-center justify-between">
+          <div className="p-4 border-b border-border flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-red-50 text-[#e1241a] border border-red-100">
                 <Sparkles className="h-4 w-4" />

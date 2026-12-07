@@ -22,10 +22,10 @@ import {
 import { useApp } from '../context/AppContext';
 
 export default function Integrations() {
-  const { entities, setEntities, showToast } = useApp();
+  const { entities, showToast } = useApp();
 
   // Integrations configs
-  const [configs, setConfigs] = useState(() => entities.IntegrationConfig || []);
+  const [configs] = useState(() => entities.IntegrationConfig || []);
 
   // Testing connection state
   const [testingId, setTestingId] = useState(null);
@@ -79,27 +79,22 @@ export default function Integrations() {
     setTestingId(cfg.id);
     setTimeout(() => {
       setTestingId(null);
-      const nowStr = 'Oct 14, 2026';
+      const nowStr = new Date().toLocaleDateString();
       
-      // Update config last_sync
-      setConfigs((prev) =>
-        prev.map((c) => (c.id === cfg.id ? { ...c, last_sync: '2026-10-14' } : c))
-      );
-
       // Add to sync history
       const newHistoryItem = {
         id: 'sync_' + Date.now(),
         when: nowStr,
         connection: cfg.name,
         action: 'Integration.Tested',
-        detail: `Connection test successful for ${cfg.platform}. Response latency: 142ms. Mock sandbox verified.`,
+        detail: `Simulated a connection check for ${cfg.platform}.`,
         severity: 'Info'
       };
       setSyncHistory((prev) => [newHistoryItem, ...prev]);
 
       showToast({
-        title: 'Connection Test Succeeded',
-        description: `Successfully reached ${cfg.name} (${cfg.platform}). Mock sandbox verified.`
+        title: 'Demo test complete',
+        description: `Simulated a connection check for ${cfg.name}.`
       });
     }, 900);
   };
@@ -107,8 +102,8 @@ export default function Integrations() {
   // Refresh status handler
   const handleRefreshStatus = () => {
     showToast({
-      title: 'Status Refreshed',
-      description: 'Checked adapter heartbeat across all 9 integrations. Mock adapters active.'
+      title: 'Demo status',
+      description: 'These integrations are using demo data.'
     });
   };
 
@@ -116,8 +111,8 @@ export default function Integrations() {
   const handleOpenCredentials = (cfg) => {
     setEditingConfig(cfg);
     setCredForm({
-      apiKey: cfg.auth_type?.includes('OAuth') ? 'oauth_client_id_polmarex_prod' : 'pk_live_51Mzk0...89x',
-      apiSecret: '••••••••••••••••••••••••••••••••',
+      apiKey: '',
+      apiSecret: '',
       endpoint: cfg.base_url || 'https://api.internal-hub.polmarex.ca/v1'
     });
   };
@@ -127,21 +122,9 @@ export default function Integrations() {
     e.preventDefault();
     if (!editingConfig) return;
 
-    setConfigs((prev) =>
-      prev.map((c) =>
-        c.id === editingConfig.id
-          ? {
-              ...c,
-              error_message: '',
-              status: c.status === 'disconnected' ? 'connected' : c.status
-            }
-          : c
-      )
-    );
-
     showToast({
-      title: 'Credentials Saved',
-      description: `Authentication keys updated for ${editingConfig.name}. Connection authorized.`
+      title: 'Demo credential form checked',
+      description: 'Configure production credentials on the server.'
     });
 
     setEditingConfig(null);
@@ -150,7 +133,7 @@ export default function Integrations() {
   return (
     <div className="space-y-6">
       {/* Page Header matching screenshot */}
-      <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+      <div className="erp-page-heading flex flex-col md:flex-row md:items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold font-heading text-foreground tracking-tight">Integrations</h1>
           <p className="text-[13.5px] text-slate-700 mt-1 max-w-3xl font-normal leading-relaxed">
@@ -257,7 +240,7 @@ export default function Integrations() {
                 </div>
 
                 {/* Card Actions */}
-                <div className="pt-2 flex items-center justify-between gap-2">
+                <div className="pt-2 flex flex-wrap items-center gap-2">
                   {cfg.credentials_required ? (
                     <button
                       onClick={() => handleOpenCredentials(cfg)}
@@ -275,7 +258,7 @@ export default function Integrations() {
                     className="btn-table disabled:opacity-50"
                   >
                     <RefreshCw className={`w-3 h-3 text-muted-foreground ${isTesting ? 'animate-spin text-primary' : ''}`} />
-                    <span>{isTesting ? 'Testing…' : 'Test connection'}</span>
+                    <span>{isTesting ? 'Testing…' : 'Run demo test'}</span>
                   </button>
                 </div>
               </div>
@@ -366,7 +349,7 @@ export default function Integrations() {
                 </div>
 
                 {/* Card Actions */}
-                <div className="pt-2 flex items-center justify-between gap-2">
+                <div className="pt-2 flex flex-wrap items-center gap-2">
                   {cfg.credentials_required ? (
                     <button
                       onClick={() => handleOpenCredentials(cfg)}
@@ -384,7 +367,7 @@ export default function Integrations() {
                     className="btn-table disabled:opacity-50"
                   >
                     <RefreshCw className={`w-3 h-3 text-muted-foreground ${isTesting ? 'animate-spin text-primary' : ''}`} />
-                    <span>{isTesting ? 'Testing…' : 'Test connection'}</span>
+                    <span>{isTesting ? 'Testing…' : 'Run demo test'}</span>
                   </button>
                 </div>
               </div>
@@ -501,9 +484,10 @@ export default function Integrations() {
             <div className="p-4 border-b border-border flex items-center justify-between bg-muted/20">
               <div className="flex items-center gap-2">
                 <Lock className="w-4 h-4 text-primary" />
-                <h3 className="text-sm font-bold text-foreground">Configure Credentials</h3>
+                <h3 className="text-sm font-bold text-foreground">Demo credentials</h3>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => setEditingConfig(null)}
                 className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted"
               >
@@ -578,7 +562,7 @@ export default function Integrations() {
                   className="btn-primary h-8 px-3.5 text-xs font-semibold"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  Save Credentials
+                  Check demo form
                 </button>
               </div>
             </form>

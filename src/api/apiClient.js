@@ -54,6 +54,11 @@ export const api = {
   logInventoryMovement: (data) =>
     request('/inventory/movement', { method: 'POST', body: JSON.stringify(data) }),
 
+  approveForecast: (id) =>
+    request(`/forecasts/${encodeURIComponent(id)}/approve`, { method: 'POST' }),
+  receivePurchaseOrder: (id) =>
+    request(`/purchase-orders/${encodeURIComponent(id)}/receive`, { method: 'POST' }),
+
   // Receivables & Invoices
   getReceivables: (params = {}) => {
     const query = new URLSearchParams(params).toString();
@@ -69,6 +74,10 @@ export const api = {
   },
   createCustomer: (data) => request('/customers', { method: 'POST', body: JSON.stringify(data) }),
   updateCustomer: (id, data) => request(`/customers/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  generateCustomerFollowUp: (id) =>
+    request(`/customers/${encodeURIComponent(id)}/follow-up-draft`, { method: 'POST' }),
+  queueCustomerFollowUp: (id, draft) =>
+    request(`/customers/${encodeURIComponent(id)}/follow-up-review`, { method: 'POST', body: JSON.stringify(draft) }),
   importCustomers: (customers) =>
     request('/customers/import', { method: 'POST', body: JSON.stringify({ customers }) }),
 
@@ -112,13 +121,19 @@ export const api = {
   inviteUser: (data) => request('/users/invite', { method: 'POST', body: JSON.stringify(data) }),
 
   // CSV Export Download
-  downloadExport: (type) => {
+  downloadExport: async (type) => {
+    const response = await fetch(`/api/export/${encodeURIComponent(type)}`);
+    if (!response.ok) throw new Error(`Export failed with status ${response.status}.`);
+    const blob = await response.blob();
+    if (!blob.type.startsWith('text/csv')) throw new Error('The server did not return a CSV file.');
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = `/api/export/${type}`;
+    link.href = url;
     link.download = `${type}_export.csv`;
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 };
 

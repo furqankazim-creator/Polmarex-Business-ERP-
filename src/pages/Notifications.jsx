@@ -30,7 +30,7 @@ export default function Notifications() {
   return (
     <div className="space-y-5">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+      <div className="erp-page-heading flex flex-col sm:flex-row sm:items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold font-heading text-foreground tracking-tight">Notifications</h1>
           <p className="text-[13.5px] text-slate-700 mt-1 max-w-3xl font-normal leading-relaxed">

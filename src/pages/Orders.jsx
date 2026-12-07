@@ -188,7 +188,7 @@ export default function Orders() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="erp-page-heading flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold font-heading text-foreground">Sales & orders</h1>
           <p className="text-[13.5px] text-slate-700 mt-1 max-w-3xl font-normal leading-relaxed">
@@ -505,7 +505,7 @@ export default function Orders() {
               <div className="border-t border-border p-3 text-center bg-muted/20">
                 <button
                   onClick={() => setVisibleCount((prev) => prev + 30)}
-                  className="btn-secondary"
+                  className="btn-secondary btn-pagination"
                 >
                   Load more orders (Showing {visibleCount} of {filteredOrders.length})
                 </button>
@@ -538,6 +538,7 @@ export default function Orders() {
                 </p>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => setSelectedOrder(null)}
                 className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
               >
@@ -694,6 +695,7 @@ export default function Orders() {
                 </div>
               </div>
               <button
+                aria-label="Close"
                 type="button"
                 onClick={() => setIsCreateOrderOpen(false)}
                 className="rounded-lg p-1.5 text-muted-foreground hover:bg-slate-100"

@@ -1,9 +1,17 @@
 {
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "{server/data/db.json,src/data/initialData.json}"
+    }
+  },
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/api/(.*)",
+      "destination": "/api/index.js"
+    },
+    {
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ]
 }
-

@@ -23,6 +23,8 @@ import {
   SlidersHorizontal,
   Download
 } from 'lucide-react';
+import { awaitsDelivery, needsStockReview } from '../utils/dailyWork';
+import { api } from '../api/apiClient';
 import { useApp } from '../context/AppContext';
 
 const STATUS_CONFIG = {
@@ -44,6 +46,12 @@ const STATUS_CONFIG = {
   }
 };
 
+function stockStatus(record) {
+  const status = { low_stock: 'low', out_of_stock: 'out', optimal: 'ok' }[record.stock_status] || record.stock_status;
+  if (record.available != null && Number(record.available) === 0) return 'out';
+  return needsStockReview(record) && status !== 'out' ? 'low' : status;
+}
+
 const MOVEMENT_TYPE_BADGES = {
   receipt: 'border-emerald-200 bg-emerald-50 text-emerald-700',
   issue: 'border-sky-200 bg-sky-50 text-sky-700',
@@ -52,8 +60,8 @@ const MOVEMENT_TYPE_BADGES = {
   damage: 'border-rose-200 bg-rose-50 text-rose-700'
 };
 
-export default function Inventory() {
-  const { company, companyLabel, entities, addInventoryMovement, showToast, exportCSV } = useApp();
+export default function Inventory({ initialStatus = 'all', deliveriesOnly = false }) {
+  const { company, companyLabel, entities, setEntities, navigate, addInventoryMovement, showToast, exportCSV } = useApp();
 
   // Active view tab ('inventory' | 'movements')
   const [activeTab, setActiveTab] = useState('inventory');
@@ -61,7 +69,7 @@ export default function Inventory() {
   // Search & Filter state matching screenshot
   const [searchTerm, setSearchTerm] = useState('');
   const [warehouseFilter, setWarehouseFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState(initialStatus);
   const [brandFilter, setBrandFilter] = useState('all');
   const [visibleCount, setVisibleCount] = useState(30);
   const [movementVisibleCount, setMovementVisibleCount] = useState(30);
@@ -81,6 +89,29 @@ export default function Inventory() {
     reference: 'PO-2026-99',
     note: 'Inbound shipment receipt'
   });
+
+  const [receivingOrderId, setReceivingOrderId] = useState(null);
+  const pendingOrders = (entities.PurchaseOrder || []).filter((order) => awaitsDelivery(order, company));
+
+  const handleReceiveOrder = async (order) => {
+    if (!window.confirm(`Confirm all ${order.quantity} units of ${order.product_name || order.sku} arrived at ${order.warehouse}.`)) return;
+
+    setReceivingOrderId(order.id);
+    try {
+      const { purchaseOrder, inventory, movement } = await api.receivePurchaseOrder(order.id);
+      setEntities((prev) => ({
+        ...prev,
+        PurchaseOrder: (prev.PurchaseOrder || []).map((item) => item.id === order.id ? purchaseOrder : item),
+        InventoryRecord: (prev.InventoryRecord || []).map((record) => record.id === inventory.id ? inventory : record),
+        InventoryMovement: [movement, ...(prev.InventoryMovement || []).filter((item) => item.id !== movement.id)]
+      }));
+      showToast({ title: 'Delivery recorded', description: `${movement.quantity} units added to ${movement.warehouse}.` });
+    } catch (error) {
+      showToast({ title: 'Receiving failed', description: error.message, variant: 'destructive' });
+    } finally {
+      setReceivingOrderId(null);
+    }
+  };
 
   const allRecords = entities.InventoryRecord || [];
   const allMovements = entities.InventoryMovement || [];
@@ -122,8 +153,8 @@ export default function Inventory() {
     const totalRecords = scopedRecords.length;
     const totalOnHand = scopedRecords.reduce((sum, r) => sum + (Number(r.on_hand) || 0), 0);
     const totalIncoming = scopedRecords.reduce((sum, r) => sum + (Number(r.incoming) || 0), 0);
-    const lowStockCount = scopedRecords.filter((r) => r.stock_status === 'low').length;
-    const outOfStockCount = scopedRecords.filter((r) => r.stock_status === 'out' || Number(r.available) === 0).length;
+    const lowStockCount = scopedRecords.filter((r) => stockStatus(r) === 'low').length;
+    const outOfStockCount = scopedRecords.filter((r) => stockStatus(r) === 'out').length;
     const overstockCount = scopedRecords.filter((r) => r.stock_status === 'overstock').length;
 
     return {
@@ -153,7 +184,7 @@ export default function Inventory() {
     return scopedRecords
       .filter((r) => {
         if (warehouseFilter !== 'all' && r.warehouse !== warehouseFilter) return false;
-        if (statusFilter !== 'all' && r.stock_status !== statusFilter) return false;
+        if (statusFilter === 'needs_review' ? !needsStockReview(r) : statusFilter !== 'all' && stockStatus(r) !== statusFilter) return false;
         if (brandFilter !== 'all' && r.brand !== brandFilter) return false;
         if (searchTerm.trim()) {
           const q = searchTerm.toLowerCase();
@@ -167,8 +198,9 @@ export default function Inventory() {
       })
       .sort((a, b) => {
         // Priority order: out first (0 available), then low, then by available ascending
-        const aStatusScore = a.stock_status === 'out' ? 0 : a.stock_status === 'low' ? 1 : 2;
-        const bStatusScore = b.stock_status === 'out' ? 0 : b.stock_status === 'low' ? 1 : 2;
+        const priority = { out: 0, low: 1 };
+        const aStatusScore = priority[stockStatus(a)] ?? 2;
+        const bStatusScore = priority[stockStatus(b)] ?? 2;
         if (aStatusScore !== bStatusScore) return aStatusScore - bStatusScore;
         return (Number(a.available) || 0) - (Number(b.available) || 0);
       });
@@ -205,18 +237,61 @@ export default function Inventory() {
 
   const hasActiveFilters = warehouseFilter !== 'all' || statusFilter !== 'all' || brandFilter !== 'all' || searchTerm.trim() !== '';
 
+  const deliveryList = (
+    <section className="rounded-lg border border-border bg-card p-4">
+      <h2 className="mb-3 font-semibold">Awaiting delivery</h2>
+      {pendingOrders.length === 0 && <p className="text-sm text-muted-foreground">No open purchase orders awaiting delivery.</p>}
+      <ul className="divide-y divide-border">
+        {pendingOrders.map((order) => (
+          <li key={order.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+            <div>
+              <p className="font-medium">{order.product_name || order.sku} · {order.quantity} units</p>
+              <p className="text-muted-foreground">{order.warehouse} · {order.id}</p>
+            </div>
+            <button
+              type="button"
+              className="btn-secondary px-3 py-2 text-sm"
+              disabled={receivingOrderId !== null}
+              onClick={() => handleReceiveOrder(order)}
+            >
+              {receivingOrderId === order.id ? 'Recording delivery…' : 'Record full delivery'}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+
+  if (deliveriesOnly) {
+    return (
+      <div className="space-y-5">
+        <header className="erp-page-heading flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="font-heading text-2xl font-bold">Deliveries</h1>
+            <p className="mt-1 text-sm text-muted-foreground">Record a delivery after all units on the order have arrived.</p>
+          </div>
+          <button type="button" className="btn-secondary" onClick={() => navigate('/inventory')}>View inventory</button>
+        </header>
+        {deliveryList}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       {/* Page Header with Action Tabs and + Log Movement Button */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="erp-page-heading flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold font-heading text-foreground">Inventory Management</h1>
+          <h1 className="text-2xl font-bold font-heading text-foreground">Inventory</h1>
           <p className="text-[13.5px] text-slate-700 font-normal leading-relaxed mt-1 max-w-3xl">
-            Warehouse inventory levels, safety thresholds and live stock adjustments for {companyLabel.toLowerCase()}.
+            {companyLabel} · See what’s in stock and what needs reordering.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {initialStatus === 'needs_review' && (
+            <button type="button" className="btn-secondary" onClick={() => navigate('/forecasting')}>Review reorder suggestions</button>
+          )}
           {/* Tab Switcher: Stock on Hand vs Movements */}
           <div className="flex items-center rounded-lg bg-muted p-1 border border-border">
             <button
@@ -260,6 +335,8 @@ export default function Inventory() {
           </button>
         </div>
       </div>
+
+      {pendingOrders.length > 0 && deliveryList}
 
       {/* 5 KPI Metric Cards Matching Screenshot Exactly */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
@@ -392,6 +469,7 @@ export default function Inventory() {
               className="h-9.5 w-full rounded-lg border border-slate-300 bg-card px-3 text-[13.5px] font-medium text-foreground focus:outline-none focus:border-primary shadow-2xs"
             >
               <option value="all">Status (All)</option>
+              <option value="needs_review">Low or out of stock</option>
               <option value="ok">In stock</option>
               <option value="low">Low stock</option>
               <option value="out">Out of stock</option>
@@ -467,7 +545,7 @@ export default function Inventory() {
                   </thead>
                   <tbody className="divide-y divide-border">
                     {displayedRecords.map((r) => {
-                      const statusConfig = STATUS_CONFIG[r.stock_status] || STATUS_CONFIG.ok;
+                      const statusConfig = STATUS_CONFIG[stockStatus(r)] || STATUS_CONFIG.ok;
                       const isZero = Number(r.available) === 0;
 
                       return (
@@ -478,9 +556,16 @@ export default function Inventory() {
                         >
                           {/* Product & Subtext */}
                           <td className="py-3 px-4">
-                            <p className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setSelectedRecord(r);
+                              }}
+                              className="text-left font-semibold text-foreground hover:text-primary hover:underline"
+                            >
                               {r.product_name}
-                            </p>
+                            </button>
                             <p className="text-[11px] text-muted-foreground mt-0.5">
                               {r.sku} · {r.brand}
                             </p>
@@ -543,7 +628,7 @@ export default function Inventory() {
                 <div className="border-t border-border p-3 text-center bg-muted/20">
                   <button
                     onClick={() => setVisibleCount((prev) => prev + 30)}
-                    className="btn-secondary"
+                    className="btn-secondary btn-pagination"
                   >
                     Load more records (Showing {visibleCount} of {filteredRecords.length})
                   </button>
@@ -623,7 +708,7 @@ export default function Inventory() {
                 <div className="border-t border-border p-3 text-center bg-muted/20">
                   <button
                     onClick={() => setMovementVisibleCount((prev) => prev + 30)}
-                    className="btn-secondary"
+                    className="btn-secondary btn-pagination"
                   >
                     Load more movements (Showing {movementVisibleCount} of {scopedMovements.length})
                   </button>
@@ -657,6 +742,7 @@ export default function Inventory() {
                 </p>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => setSelectedRecord(null)}
                 className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
               >
@@ -664,50 +750,61 @@ export default function Inventory() {
               </button>
             </div>
 
-            {/* Metrics Breakdown */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-              <div className="rounded-lg border border-border bg-muted/30 p-3">
-                <p className="text-[11px] text-muted-foreground">Available</p>
-                <p className="font-bold text-foreground text-base mt-0.5">{Math.round(selectedRecord.available || 0)}</p>
-              </div>
-              <div className="rounded-lg border border-border bg-muted/30 p-3">
-                <p className="text-[11px] text-muted-foreground">On Hand</p>
-                <p className="font-bold text-foreground text-base mt-0.5">{Math.round(selectedRecord.on_hand || 0)}</p>
-              </div>
-              <div className="rounded-lg border border-border bg-muted/30 p-3">
-                <p className="text-[11px] text-muted-foreground">Reserved</p>
-                <p className="font-bold text-foreground text-base mt-0.5">{Math.round(selectedRecord.reserved || 0)}</p>
-              </div>
-              <div className="rounded-lg border border-border bg-muted/30 p-3">
-                <p className="text-[11px] text-muted-foreground">Incoming POs</p>
-                <p className="font-bold text-emerald-600 text-base mt-0.5">{Math.round(selectedRecord.incoming || 0)}</p>
-              </div>
-            </div>
-
-            {/* Location & Thresholds */}
-            <div className="rounded-xl border border-border bg-card p-4 text-xs space-y-2">
-              <p className="font-semibold uppercase tracking-wider text-muted-foreground text-[11px]">
-                Warehouse Bin & Replenishment Thresholds
+            {selectedRecord.available != null && (
+              <p className="text-sm font-medium">
+                {Math.round(selectedRecord.available)} units available
+                {Number(selectedRecord.avg_daily_sales) > 0 &&
+                  ` · About ${Math.round(Number(selectedRecord.available) / Number(selectedRecord.avg_daily_sales))} days of stock`}
               </p>
-              <div className="grid grid-cols-2 gap-3 pt-1">
-                <div>
-                  <span className="text-muted-foreground">Bin Location:</span>
-                  <p className="font-medium text-foreground">{selectedRecord.bin_location || 'Standard Pallet Bay'}</p>
+            )}
+            <details className="space-y-3">
+              <summary className="cursor-pointer text-sm font-medium">Stock details</summary>
+              {/* Metrics Breakdown */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-lg border border-border bg-muted/30 p-3">
+                  <p className="text-[11px] text-muted-foreground">Available</p>
+                  <p className="font-bold text-foreground text-base mt-0.5">{Math.round(selectedRecord.available || 0)}</p>
                 </div>
-                <div>
-                  <span className="text-muted-foreground">Reorder Point:</span>
-                  <p className="font-medium text-foreground">{Math.round(selectedRecord.reorder_point || 0)} units</p>
+                <div className="rounded-lg border border-border bg-muted/30 p-3">
+                  <p className="text-[11px] text-muted-foreground">On Hand</p>
+                  <p className="font-bold text-foreground text-base mt-0.5">{Math.round(selectedRecord.on_hand || 0)}</p>
                 </div>
-                <div>
-                  <span className="text-muted-foreground">Days of Cover:</span>
-                  <p className="font-medium text-foreground">{Math.round(selectedRecord.days_of_cover || 0)} days</p>
+                <div className="rounded-lg border border-border bg-muted/30 p-3">
+                  <p className="text-[11px] text-muted-foreground">Reserved</p>
+                  <p className="font-bold text-foreground text-base mt-0.5">{Math.round(selectedRecord.reserved || 0)}</p>
                 </div>
-                <div>
-                  <span className="text-muted-foreground">Expiry Date:</span>
-                  <p className="font-medium text-foreground">{selectedRecord.expiry_date || 'Non-perishable / Not tracked'}</p>
+                <div className="rounded-lg border border-border bg-muted/30 p-3">
+                  <p className="text-[11px] text-muted-foreground">Incoming POs</p>
+                  <p className="font-bold text-emerald-600 text-base mt-0.5">{Math.round(selectedRecord.incoming || 0)}</p>
                 </div>
               </div>
-            </div>
+
+              {/* Location & Thresholds */}
+              <div className="rounded-xl border border-border bg-card p-4 text-xs space-y-2">
+                <p className="font-semibold uppercase tracking-wider text-muted-foreground text-[11px]">
+                  Warehouse Bin & Replenishment Thresholds
+                </p>
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <span className="text-muted-foreground">Bin Location:</span>
+                    <p className="font-medium text-foreground">{selectedRecord.bin_location || 'Standard Pallet Bay'}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Reorder Point:</span>
+                    <p className="font-medium text-foreground">{Math.round(selectedRecord.reorder_point || 0)} units</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Days of Cover:</span>
+                    <p className="font-medium text-foreground">{Math.round(selectedRecord.days_of_cover || 0)} days</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Expiry Date:</span>
+                    <p className="font-medium text-foreground">{selectedRecord.expiry_date || 'Non-perishable / Not tracked'}</p>
+                  </div>
+                </div>
+              </div>
+
+            </details>
 
             {/* Actions */}
             <div className="flex items-center justify-between pt-3 border-t border-border">
@@ -746,6 +843,7 @@ export default function Inventory() {
                 </p>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => setIsMovementModalOpen(false)}
                 className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
               >

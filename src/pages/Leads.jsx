@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
-export default function Leads() {
+export default function Leads({ initialStage = 'all' }) {
   const {
     company,
     companyLabel,
@@ -36,7 +36,7 @@ export default function Leads() {
 
   const [viewMode, setViewMode] = useState('table'); // 'table' | 'pipeline'
   const [searchTerm, setSearchTerm] = useState('');
-  const [stageFilter, setStageFilter] = useState('all');
+  const [stageFilter, setStageFilter] = useState(initialStage);
   const [sourceFilter, setSourceFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [repFilter, setRepFilter] = useState('all');
@@ -174,9 +174,9 @@ export default function Leads() {
   return (
     <div className="space-y-6">
       {/* Title & Action */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="erp-page-heading flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold font-heading text-foreground">Lead management</h1>
+          <h1 className="text-2xl font-bold font-heading text-foreground">Enquiries</h1>
           <p className="text-[13.5px] text-slate-700 font-normal leading-relaxed mt-1">
             B2B and B2C pipeline for all companies. Scoring follows configurable business rules; AI only suggests next steps from approved sources.
           </p>
@@ -522,7 +522,7 @@ export default function Leads() {
             <div className="border-t border-[#e2e8f0] p-3 text-center bg-slate-50/60">
               <button
                 onClick={() => setVisibleCount((prev) => prev + 30)}
-                className="btn-secondary"
+                className="btn-secondary btn-pagination"
               >
                 Load more leads (Showing {visibleCount} of {filteredLeads.length})
               </button>

@@ -296,7 +296,7 @@ export default function Products() {
   return (
     <div className="space-y-5">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="erp-page-heading flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold font-heading text-foreground">Brands & products</h1>
           <p className="text-[13.5px] text-slate-700 mt-1 max-w-3xl font-normal leading-relaxed">
@@ -304,7 +304,7 @@ export default function Products() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             onClick={() => exportCSV('products')}
             className="btn-secondary h-9.5 px-3.5 text-[13px] font-medium"
@@ -373,7 +373,7 @@ export default function Products() {
                 </span>
               </div>
 
-              <div className="mt-3 flex items-center justify-between text-xs">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-[11px] text-muted-foreground">{b.skuCount} SKUs</span>
                 <span className="font-semibold text-foreground">{formatCompactCurrency(b.revenue)}</span>
               </div>
@@ -384,7 +384,7 @@ export default function Products() {
 
       {/* Official Categories Bar matching premierpolmarex.ca/categories/ */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
             <Tag className="h-3.5 w-3.5 text-[#e1241a]" />
             Official Categories (premierpolmarex.ca/categories/)
@@ -425,9 +425,9 @@ export default function Products() {
           <span>Filters</span>
         </div>
 
-        <div className="flex flex-1 flex-wrap items-center gap-2.5">
+        <div className="flex min-w-0 basis-full flex-wrap items-center gap-2.5 sm:flex-1">
           {/* Search product or SKU */}
-          <div className="relative min-w-[200px] flex-1 max-w-xs">
+          <div className="relative min-w-0 basis-full flex-1 sm:min-w-[200px] sm:basis-auto sm:max-w-xs">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <input
               type="text"
@@ -659,7 +659,7 @@ export default function Products() {
               <div className="border-t border-border p-3 text-center bg-muted/20">
                 <button
                   onClick={() => setVisibleCount((prev) => prev + 30)}
-                  className="btn-secondary h-8 px-4 text-xs font-semibold"
+                  className="btn-secondary h-8 px-4 text-xs font-semibold btn-pagination"
                 >
                   Load more products (Showing {visibleCount} of {filteredProducts.length})
                 </button>
@@ -688,6 +688,7 @@ export default function Products() {
                 </p>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => setSelectedProduct(null)}
                 className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
               >
@@ -846,6 +847,7 @@ export default function Products() {
                 </div>
               </div>
               <button
+                aria-label="Close"
                 type="button"
                 onClick={() => setIsAddProductOpen(false)}
                 className="rounded-lg p-1.5 text-muted-foreground hover:bg-slate-100"
@@ -1054,6 +1056,7 @@ export default function Products() {
                   <span>Print / Save PDF</span>
                 </button>
                 <button
+                  aria-label="Close"
                   type="button"
                   onClick={() => setSellSheetProduct(null)}
                   className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200 transition-colors"

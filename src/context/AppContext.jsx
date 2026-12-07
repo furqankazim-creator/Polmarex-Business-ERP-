@@ -49,6 +49,16 @@ export function AppProvider({ children }) {
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
+
+  // Enforce Comfortable Large font scale across the app
+  useEffect(() => {
+    document.documentElement.setAttribute('data-font-size', 'large');
+    try {
+      localStorage.removeItem('polmarex_font_size');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
   
   // Toast notifications
   const [toasts, setToasts] = useState([]);
@@ -130,8 +140,27 @@ export function AppProvider({ children }) {
   }, [company, entities.BusinessUnit]);
 
   // Action methods with backend sync + Closed-Loop ERP execution
-  const approveTask = (taskId, taskDetails = null) => {
-    api.approveTask(taskId, taskDetails || {}).catch((e) => console.warn('Backend sync:', e.message));
+  const approveTask = async (taskId, taskDetails = null) => {
+    if (taskDetails?.follow_up_draft) {
+      const result = await api.approveTask(taskId);
+      setEntities((prev) => ({
+        ...prev,
+        Task: (prev.Task || []).map((task) => task.id === taskId ? result.task : task)
+      }));
+      return result;
+    }
+
+    if (taskDetails?.agent_key === 'inventory_forecasting' || taskDetails?.agent_label === 'Inventory Forecasting') {
+      const result = await api.approveTask(taskId);
+      setEntities((prev) => ({
+        ...prev,
+        Task: (prev.Task || []).map((task) => task.id === taskId ? result.source : task),
+        PurchaseOrder: [result.purchaseOrder, ...(prev.PurchaseOrder || []).filter((order) => order.id !== result.purchaseOrder.id)]
+      }));
+      return result;
+    }
+
+    const result = await api.approveTask(taskId, taskDetails || {});
 
     setEntities((prev) => {
       const task = taskDetails || (prev.Task || []).find((t) => t.id === taskId) || {};
@@ -143,9 +172,6 @@ export function AppProvider({ children }) {
       );
 
       let updatedLeads = prev.Lead || [];
-      let updatedInventory = prev.InventoryRecord || [];
-      let updatedMovements = prev.InventoryMovement || [];
-      let updatedCustomers = prev.Customer || [];
       let closedLoopSummary = `Approved: ${title.replace('Approval needed: ', '')}`;
 
       // Closed-Loop 1: Lead Generation -> Move Lead stage to 'contacted'
@@ -154,7 +180,8 @@ export function AppProvider({ children }) {
         let matchedLeadName = null;
         updatedLeads = updatedLeads.map((l) => {
           const nameMatch = l.company_name && title.toLowerCase().includes(l.company_name.toLowerCase());
-          if (!matchedLeadName && (l.id === task.entity_id || nameMatch || (l.status === 'new' && !task.entity_id))) {
+          const leadId = task.entity_id || task.related_id;
+          if (!matchedLeadName && l.status === 'new' && (leadId ? l.id === leadId : nameMatch)) {
             matchedLeadName = l.company_name;
             return {
               ...l,
@@ -169,66 +196,9 @@ export function AppProvider({ children }) {
           closedLoopSummary = `Lead "${matchedLeadName}" automatically moved to Contacted stage (Follow-up: ${nextFollowUp}).`;
         }
       }
-      // Closed-Loop 2: Inventory Forecasting -> Create PO Receipt & Replenish Stock
-      else if (agentLabel.toLowerCase().includes('inventory') || title.toLowerCase().includes('replenish') || title.toLowerCase().includes('stock')) {
-        let matchedSku = null;
-        const addQty = Number(task.recommended_qty) || 120;
-        updatedInventory = updatedInventory.map((r) => {
-          const prodMatch = r.product_name && title.toLowerCase().includes(r.product_name.toLowerCase());
-          if (!matchedSku && (r.id === task.entity_id || prodMatch)) {
-            matchedSku = r;
-            const newAvail = (Number(r.available || r.quantity_on_hand) || 0) + addQty;
-            const newOnHand = (Number(r.on_hand || r.quantity_on_hand) || 0) + addQty;
-            return {
-              ...r,
-              available: newAvail,
-              on_hand: newOnHand,
-              quantity_on_hand: newOnHand,
-              stock_status: 'optimal'
-            };
-          }
-          return r;
-        });
-        if (matchedSku) {
-          const poMovement = {
-            id: 'mov_ai_' + Date.now(),
-            sku: matchedSku.sku || 'PO-SKU',
-            product_name: matchedSku.product_name,
-            type: 'receipt',
-            warehouse: matchedSku.warehouse || 'Toronto Distribution Centre',
-            quantity: addQty,
-            movement_date: new Date().toISOString().slice(0, 10),
-            performed_by: 'AI Inventory Agent (Approved)',
-            reference: 'PO-AI-' + Math.floor(10000 + Math.random() * 90000),
-            note: `Automated Purchase Order replenishment approved via AI Agents Centre`
-          };
-          updatedMovements = [poMovement, ...updatedMovements];
-          closedLoopSummary = `PO created: +${addQty} units added to ${matchedSku.product_name || matchedSku.sku} inventory.`;
-        }
-      }
-      // Closed-Loop 3: Customer Retention -> Update Customer outreach history
-      else if (agentLabel.toLowerCase().includes('retention') || title.toLowerCase().includes('reactivation') || title.toLowerCase().includes('churn')) {
-        let matchedCust = null;
-        updatedCustomers = updatedCustomers.map((c) => {
-          const custMatch = c.name && title.toLowerCase().includes(c.name.toLowerCase());
-          if (!matchedCust && (c.id === task.entity_id || custMatch)) {
-            matchedCust = c.name;
-            return {
-              ...c,
-              last_contacted: new Date().toISOString().slice(0, 10),
-              notes: `${c.notes ? c.notes + ' · ' : ''}AI Retention Offer sent (${new Date().toISOString().slice(0, 10)})`
-            };
-          }
-          return c;
-        });
-        if (matchedCust) {
-          closedLoopSummary = `Retention email & promo catalog dispatched to ${matchedCust}; CRM log updated.`;
-        }
-      }
-
       const newNotif = {
         id: 'ntf_ai_' + Date.now(),
-        title: `Closed-Loop Action Executed`,
+        title: `Task approved`,
         message: closedLoopSummary,
         type: 'agent_execution',
         severity: 'info',
@@ -254,13 +224,11 @@ export function AppProvider({ children }) {
         ...prev,
         Task: updatedTasks,
         Lead: updatedLeads,
-        InventoryRecord: updatedInventory,
-        InventoryMovement: updatedMovements,
-        Customer: updatedCustomers,
         Notification: [newNotif, ...(prev.Notification || [])],
         AuditLog: [auditLog, ...(prev.AuditLog || [])]
       };
     });
+    return result;
   };
 
   const rejectTask = (taskId) => {
@@ -306,50 +274,23 @@ export function AppProvider({ children }) {
     });
   };
 
-  const runAllAgents = () => {
-    api.runScheduledAgent('all').catch((e) => console.warn('Scheduler sync:', e.message));
-    const newTaskId = 'tsk_' + Date.now();
-    const newTask = {
-      id: newTaskId,
-      title: 'Approval needed: Churn alert for Metro West Food Mart',
-      description: 'Customer order frequency dropped 45% in 60 days. Approve 5% volume discount incentive email.',
-      agent_key: 'customer_retention',
-      business_unit: company === 'all' ? 'PRM' : company,
-      due_date: new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10),
-      priority: 'high',
-      owner_role: 'Sales Manager',
-      status: 'pending',
-      requires_approval: true,
-      approval_status: 'pending',
-      created_date: new Date().toISOString()
+  const runAgents = async (agentKey = 'all') => {
+    const response = await api.runScheduledAgent(agentKey);
+    const results = response.results || [response.result];
+    const records = {
+      Task: results.map((result) => result.task).filter(Boolean),
+      AgentRun: results.map((result) => result.run).filter(Boolean),
+      AIRecommendation: results.map((result) => result.recommendation).filter(Boolean)
     };
-    
-    setEntities((prev) => ({
-      ...prev,
-      Task: [newTask, ...prev.Task],
-      AgentRun: [
-        {
-          id: 'run_' + Date.now(),
-          agent_key: 'customer_retention',
-          agent_name: 'Customer Retention Agent',
-          run_type: 'manual',
-          status: 'success',
-          started_at: new Date(Date.now() - 3000).toISOString(),
-          finished_at: new Date().toISOString(),
-          duration_ms: 2840,
-          records_scanned: 112,
-          recommendations_created: 1,
-          tasks_created: 1,
-          summary: 'Scanned customer order frequencies across all accounts. Identified 1 at-risk client.'
-        },
-        ...prev.AgentRun
-      ]
-    }));
-
-    showToast({
-      title: 'Agents Finished',
-      description: 'Scanned live database and updated retention, forecast, and lead recommendations.'
+    setEntities((prev) => {
+      const next = { ...prev };
+      for (const [collection, entries] of Object.entries(records)) {
+        const ids = new Set(entries.map((entry) => entry.id));
+        next[collection] = [...entries, ...(prev[collection] || []).filter((entry) => !ids.has(entry.id))];
+      }
+      return next;
     });
+    return results;
   };
 
   // Storefront Webhook Automation (premierpolmarex.ca, maplemart.com, nutrogusto.com)
@@ -826,9 +767,9 @@ export function AppProvider({ children }) {
     });
   };
 
-  const exportCSV = (type) => {
+  const exportCSV = async (type) => {
     try {
-      api.downloadExport(type);
+      await api.downloadExport(type);
       showToast({
         title: 'Export Downloaded',
         description: `Export file for ${type} generated from backend.`
@@ -867,12 +808,13 @@ export function AppProvider({ children }) {
         globalSearch,
         setGlobalSearch,
         entities,
+        setEntities,
         // Actions
         approveTask,
         rejectTask,
         acceptRecommendation,
         dismissRecommendation,
-        runAllAgents,
+        runAgents,
         simulateStorefrontWebhook,
         addLead,
         addCustomer,
@@ -899,18 +841,19 @@ export function AppProvider({ children }) {
     >
       {children}
       {/* Toast container */}
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm pointer-events-none">
+      <div className="fixed bottom-4 right-4 z-50 flex w-[calc(100%-2rem)] max-w-sm flex-col gap-2 pointer-events-none">
         {toasts.map((toast) => (
           <div
             key={toast.id}
+            role={toast.variant === 'destructive' ? 'alert' : 'status'}
             className={`pointer-events-auto p-4 rounded-lg shadow-lg border text-sm transition-all duration-300 animate-in slide-in-from-bottom-2 ${
               toast.variant === 'destructive'
                 ? 'bg-red-900/90 text-white border-red-700'
                 : 'bg-card text-card-foreground border-border shadow-xl'
             }`}
           >
-            <p className="font-semibold text-foreground">{toast.title}</p>
-            {toast.description && <p className="text-xs mt-1 text-muted-foreground">{toast.description}</p>}
+            <p className="font-semibold">{toast.title}</p>
+            {toast.description && <p className={`mt-1 break-words text-xs ${toast.variant === 'destructive' ? 'text-red-100' : 'text-muted-foreground'}`}>{toast.description}</p>}
           </div>
         ))}
       </div>

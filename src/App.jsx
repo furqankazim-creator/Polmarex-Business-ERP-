@@ -4,8 +4,10 @@ import Sidebar from './components/layout/Sidebar';
 import { useApp } from './context/AppContext';
 
 // Pages
+import Today from './pages/Today';
 import OverviewDashboard from './pages/OverviewDashboard';
 import AIAgents from './pages/AIAgents';
+import Approvals from './pages/Approvals';
 import Leads from './pages/Leads';
 import Customers from './pages/Customers';
 import Representatives from './pages/Representatives';
@@ -27,15 +29,23 @@ export default function App() {
   const renderCurrentPage = () => {
     switch (currentRoute) {
       case '/':
+        return <Today />;
+      case '/overview':
         return <OverviewDashboard />;
+      case '/approvals':
+        return <Approvals />;
       case '/ai-agents':
       case '/ai-agents/customer_retention':
       case '/ai-agents/inventory_forecasting':
       case '/ai-agents/lead_generation':
       case '/ai-agents/sales_intelligence':
-        return <AIAgents />;
+        return <AIAgents key="automation" />;
+      case '/leads/new':
+        return <Leads key="new" initialStage="new" />;
       case '/leads':
         return <Leads />;
+      case '/customers/follow-ups':
+        return <Customers key="follow-ups" initialSegment="follow_up" />;
       case '/customers':
         return <Customers />;
       case '/representatives':
@@ -44,6 +54,10 @@ export default function App() {
         return <Orders />;
       case '/products':
         return <Products />;
+      case '/inventory/low-stock':
+        return <Inventory key="low-stock" initialStatus="needs_review" />;
+      case '/inventory/deliveries':
+        return <Inventory key="deliveries" deliveriesOnly />;
       case '/inventory':
         return <Inventory />;
       case '/forecasting':
@@ -59,12 +73,12 @@ export default function App() {
       case '/settings':
         return <Settings />;
       default:
-        return <OverviewDashboard />;
+        return <Today />;
     }
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col antialiased">
+    <div className="erp-shell min-h-screen bg-background text-foreground flex flex-col antialiased">
       {/* Sidebar navigation */}
       <Sidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} />
 
@@ -74,7 +88,7 @@ export default function App() {
         <Header onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)} />
 
         {/* Dynamic Page View */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto animate-in fade-in duration-200">
+        <main className="erp-main flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto animate-in fade-in duration-200">
           {renderCurrentPage()}
         </main>
       </div>
